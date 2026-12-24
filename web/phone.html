@@ -15,11 +15,10 @@
 <div id="veil"></div>
 <header id="top">
   <span id="status" aria-live="polite"></span>
-  <button id="stop" hidden><i></i><span>長按停止</span></button>
 </header>
+<button id="stop" hidden aria-label="長按停止"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="10" pathLength="1"/><path d="M9 9h6v6H9z"/></svg></button>
 <main id="center"></main>
 <footer id="controls" hidden>
-  <p id="tip"></p>
   <button id="use"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="56"/><circle cx="60" cy="60" r="56" pathLength="1"/></svg><span id="use-text"></span></button>
   <div id="props" role="group" aria-label="道具"></div>
 </footer>
@@ -31,6 +30,8 @@
 <script src="js/audio.js"></script>
 <script src="js/world.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/paper.js"></script>
+<script src="js/tower.js"></script>
 <script src="js/rescue.js"></script>
 <script src="js/phone.js"></script>
 </body>

@@ -1,16 +1,16 @@
 // 受困者畫面：第一人稱、直式。流程由後端決定
 (function (N) {
   const { T, V, flat, add, box, cyl, rod, canvas, texture, sprite } = N;
-  const { el: element, icon, morse, contours, title, links, chapter } = N.ui;
+  const { el: element, icon, morse, title, chapter } = N.ui;
   const $ = id => document.getElementById(id);
   const center = $('center'), status = $('status'), stop = $('stop'), controls = $('controls'), use = $('use'),
-    tip = $('tip'), useText = $('use-text'), propBar = $('props'), fade = $('fade'), veil = $('veil'), toast = $('toast'), overlay = $('overlay');
+    useText = $('use-text'), propBar = $('props'), fade = $('fade'), veil = $('veil'), toast = $('toast'), overlay = $('overlay');
 
   // ---------- 場景 ----------
-  const AT = { x: 35, z: -60.6 };          // 與筆電預設的求救位置相同
+  const AT = { x: N.DISTANCE * .5, z: -N.DISTANCE * .866 };          // 與筆電預設的求救位置相同
   // 受困者四周，以及望向瞭望台的視線上不種樹
   const keepClear = (x, z) => {
-    const along = (x * AT.x + z * AT.z) / 4898;
+    const along = (x * AT.x + z * AT.z) / (N.DISTANCE * N.DISTANCE);
     const off = Math.hypot(x - AT.x * along, z - AT.z * along);
     return Math.hypot(x - AT.x, z - AT.z) < 7 || (along > 0 && along < 1 && off < 1.5 + 5 * along);
   };
@@ -28,20 +28,7 @@
   const eye = V(AT.x, height(AT.x, AT.z) + 2.1, AT.z);
 
   // 遠方的瞭望台：窗戶與探照燈是光的來源
-  const wood = flat(0x5a4028, .9), tower = new T.Group();
-  scene.add(tower);
-  [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b]) => rod(tower, V(a * 4, -1, b * 4), V(a * 3, 20.4, b * 3), .28, wood));
-  for (let y = 3; y < 19; y += 5) {
-    rod(tower, V(-3.7, y, -3.7), V(3.4, y + 5, -3.4), .13, wood);
-    rod(tower, V(3.7, y, 3.7), V(3.4, y + 5, -3.4), .13, wood);
-  }
-  box(tower, 7, 4, 6, wood, 0, 22.6, 5);
-  const roof = add(tower, new T.ConeGeometry(6.4, 2.6, 4), flat(0x2c2119, .9), 0, 25.9, 5);
-  roof.rotation.y = Math.PI / 4;
-  const pane = new T.MeshBasicMaterial({ color: 0xffc068, fog: false });
-  [-2.1, 0, 2.1].forEach(x => box(tower, 1.6, 1.7, .1, pane, x, 23, 1.95));
-  box(tower, .1, 1.7, 3.4, pane, 3.55, 23, 5);
-  sprite(tower, 0xffa648, 9).position.set(1, 23, 1.7);
+  const tower = N.createTower(scene, height, { solid: true });
   const lens = sprite(tower, 0xfff2cc, 5);
   lens.position.set(0, 22.9, -2.6);
   const searchlight = new T.SpotLight(0xffefc0, 3, 220, .16, .9, 1);
@@ -53,7 +40,7 @@
   const metal = lit(0x68717c, .45, .4), grip = lit(0x1c1f24, .8, .1), brass = lit(0xc79a3a, .35, .7);
 
   const torch = new T.Group();
-  cyl(torch, .046, .046, .46, metal, 0, 0, .1).rotation.x = Math.PI / 2;
+  cyl(torch, .046, .046, .95, metal, 0, 0, .345).rotation.x = Math.PI / 2;
   for (let i = 0; i < 4; i++) add(torch, new T.TorusGeometry(.046, .004, 8, 28), grip, 0, 0, .12 + i * .035);
   cyl(torch, .046, .08, .12, metal, 0, 0, -.18).rotation.x = Math.PI / 2;
   add(torch, new T.TorusGeometry(.08, .009, 10, 32), grip, 0, 0, -.24);
@@ -72,50 +59,56 @@
   add(whistle, new T.TorusGeometry(.035, .008, 8, 24), metal, 0, 0, -.13);
   rod(whistle, V(0, -.02, -.16), V(-.14, -.4, -.1), .008, lit(0xb04a30));
 
-  const paperCanvas = canvas(512, 640), pg = paperCanvas.getContext('2d'), paperTex = texture(paperCanvas);
-  const paper = new T.Mesh(new T.PlaneGeometry(.62, .775), new T.MeshBasicMaterial({ map: paperTex, side: T.DoubleSide, fog: false, color: 0xd8d2c4 }));
-  const MORSE = N.ui.MORSE;
+  // 紙條：上面是手寫的單字，下面印著電碼
+  const paperCanvas = canvas(1024, 1280), pg = paperCanvas.getContext('2d'), paperTex = texture(paperCanvas);
+  const paper = new T.Mesh(new T.PlaneGeometry(.62, .775), new T.MeshBasicMaterial({ map: paperTex, side: T.DoubleSide, fog: false, transparent: true, color: 0xe2dccd }));
+  const { MORSE } = N.ui;
   function drawPaper() {
-    const word = S && S.word, hard = S && S.hard;
-    pg.fillStyle = '#efe3c2';
-    pg.fillRect(0, 0, 512, 640);
-    pg.fillStyle = '#4a3514';
+    const word = S && S.word, hard = S && S.hard, sent = (S && S.sent || '').length;
+    N.paper.stock(pg, 1024, 1280, { base: '#dccda6', seed: 19, wear: 4, folds: [[false, hard ? .235 : .5]] });
+    const hand = px => { pg.font = px + 'px "Mountain Hand", "DFKai-SB", serif'; };
     pg.textAlign = 'center';
-    pg.font = '30px "DFKai-SB", "Microsoft JhengHei", serif';
-    pg.fillText(word ? (hard ? '請用手電筒送出這個字' : '你送出的求救字') : '被發現後，這裡會出現單字', 256, 54);
-    if (word) {
-      pg.font = '600 58px Consolas, monospace';
+    pg.fillStyle = '#33291b';
+    if (!word) { hand(58); pg.fillText('等對方發現你', 512, hard ? 180 : 640); }
+    else {
+      const gap = Math.min(hard ? 150 : 190, 860 / word.length), y = hard ? 196 : 600;
       [...word].forEach((ch, i) => {
-        const x = 256 + (i - (word.length - 1) / 2) * 70;
-        pg.fillStyle = i < (S.sent || '').length ? '#2f7d4f' : '#3a3f47';
-        pg.fillText(ch, x, 126);
+        const x = 512 + (i - (word.length - 1) / 2) * gap;
+        pg.save();
+        pg.translate(x, y);
+        pg.rotate((i % 3 - 1) * .035);
+        hand(hard ? 150 : 200);
+        pg.fillStyle = hard && i < sent ? 'rgba(52,58,72,.38)' : '#343a48';   // 打完的字淡掉
+        pg.fillText(ch, 0, 0);
+        pg.restore();
+        if (hard && i === sent) {      // 現在要打的字：紅筆底線
+          pg.strokeStyle = '#a53220'; pg.lineWidth = 9; pg.lineCap = 'round';
+          pg.beginPath(); pg.moveTo(x - 50, y + 32); pg.quadraticCurveTo(x, y + 24, x + 54, y + 30); pg.stroke();
+        }
+        if (!hard) {
+          const code = MORSE[ch] || '', size = Math.min(24, gap / 13), wide = [...code].reduce((w, s) => w + size * (s === '.' ? 1.75 : 3.45), -size * .75);
+          N.paper.marks(pg, code, x - wide / 2, y + 100, size);
+        }
       });
     }
     if (hard) {
-      pg.fillStyle = '#4a3514';
-      pg.font = '600 27px Consolas, monospace';
-      pg.textAlign = 'left';
-      Object.keys(MORSE).forEach((letter, i) => {
-        const on = word && word[(S.sent || '').length] === letter;
-        pg.fillStyle = on ? '#b0531a' : '#4a3514';
-        pg.fillText(letter + ' ' + MORSE[letter].replace(/\./g, '•').replace(/-/g, '—'), 56 + (i > 12 ? 230 : 0), 190 + (i % 13) * 34);
-      });
-    } else if (word) {
-      pg.font = '27px "DFKai-SB", "Microsoft JhengHei", serif';
-      pg.fillText('燈號會自動重複閃爍', 256, 210);
+      pg.fillStyle = 'rgba(51,41,27,.8)';
+      pg.fillRect(70, 306, 884, 4); pg.fillRect(70, 314, 884, 1.5);
+      N.paper.table(pg, 84, 326, 856, 900, { mark: word ? word[sent] : null });
     }
     paperTex.needsUpdate = true;
   }
   const PROPS = [
-    { name: '手電筒', icon: 'torch', mesh: torch, at: V(.2, -.36, -1.05), turn: [.12, .1, 0] },
-    { name: '哨子', icon: 'whistle', mesh: whistle, at: V(.06, -.32, -.95), turn: [.35, -.7, .1] },
-    { name: '紙條', icon: 'note', mesh: paper, at: V(0, .02, -1.5), turn: [-.12, .04, .02] }
+    { name: '手電筒', icon: 'torch', mesh: torch, at: V(0, -.3, -1.05), turn: [.12, .1, 0] },
+    { name: '哨子', icon: 'whistle', mesh: whistle, at: V(0, -.28, -.95), turn: [.35, -.7, .1] },
+    { name: '紙條', icon: 'note', mesh: paper, at: V(0, .1, -1.5), turn: [-.12, .04, .02] }
   ];
   PROPS.forEach((p, i) => {
     camera.add(p.mesh);
     p.show = 0;
     p.tab = element('button');
-    p.tab.append(icon(p.icon), element('span', '', p.name));
+    p.tab.append(icon(p.icon));
+    p.tab.ariaLabel = p.tab.title = p.name;
     p.tab.onclick = () => choose(i);
     propBar.append(p.tab);
   });
@@ -170,17 +163,17 @@
   function askCode(message = '') {
     view = 'code'; hideOverlay(); center.className = ''; controls.hidden = stop.hidden = true; status.textContent = '';
     center.textContent = '';
-    const note = element('div', 'note'), label = element('label', '', '輸入筆電上的 6 位配對碼'), input = element('input');
+    const note = element('div', 'note'), label = element('label', '', '筆電日誌上的六個數字'), input = element('input');
     Object.assign(input, { inputMode: 'numeric', maxLength: 6, autocomplete: 'off', id: 'code' });
     label.htmlFor = 'code';
     note.append(label, input);
-    center.append(contours(), title('夜山尋光', '受困者'), note);
-    if (message) center.append(element('p', 'soft', message));
+    if (message) note.append(element('p', 'fault', message));
+    center.append(title('夜山尋光'), note);
     button('配對', () => {
       if (!/^\d{6}$/.test(input.value)) { notify('配對碼是 6 個數字'); return; }
       code = input.value;
       connect();
-    }, 'primary');
+    }, 'sign', note);
   }
   function onMessage(type, p) {
     if (type === 'paired') { session = p.session; localStorage.setItem('session', session); connected = true; hideOverlay(); }
@@ -197,14 +190,11 @@
     else if (type === 'note' || type === 'error') { notify(p.text); if (p.type === 'key') release(); if (p.type === 'received') received = false; }
   }
 
-  function showOverlay(heading, text, online) {
+  function showOverlay(heading, text) {
     overlay.textContent = '';
-    overlay.append(element('h2', '', heading));
-    if (online) overlay.append(links([
-      { icon: 'phone', name: '你', ok: true, text: '已連線' },
-      { icon: 'console', name: '主控台', ok: online.console, text: online.console ? '已連線' : '斷線' },
-      { icon: 'board', name: '主控板', ok: online.device, text: online.device ? '已連線' : '斷線' }], 1));
-    overlay.append(element('p', 'soft', text));
+    const note = element('div', 'note');
+    note.append(element('h2', '', heading), element('p', '', text));
+    overlay.append(note);
     overlay.classList.add('show');
   }
   function hideOverlay() { overlay.classList.remove('show'); }
@@ -217,7 +207,7 @@
     if (S.state === 'paused') {
       release();
       stop.hidden = true;
-      showOverlay('任務暫停', (REASONS[S.reason] || '') + '。燈光與馬達已停止，等搜救員按繼續', S.online);
+      showOverlay('任務暫停', (REASONS[S.reason] || '') + '，等搜救員繼續');
       return;
     }
     hideOverlay();
@@ -226,7 +216,7 @@
     if (want === 'done' && view === 'rescue' && finaleAt) { center.textContent = ''; stop.hidden = true; status.textContent = ''; return; }   // 等收尾播完
     stop.hidden = !['check', 'search', 'found', 'receiving', 'decoding', 'dispatch', 'rescue'].includes(S.state);
     controls.hidden = want !== 'play' || S.state === 'dispatch';
-    if (S.found && !wasFound && want === 'play') { buzz([120, 80, 120]); chapter('你被發現了', S.hard ? '看紙條上的單字，用手電筒打出來' : '燈號會自動發送'); if (S.hard) choose(2); }
+    if (S.found && !wasFound && want === 'play') { buzz([120, 80, 120]); chapter('你被發現了'); if (S.hard) choose(2); }
     wasFound = S.found;
     if (want !== view) {
       view = want; t = 0; center.textContent = ''; center.className = '';
@@ -238,10 +228,9 @@
   }
   const spotted = () => S.state === 'search' && pressing && prop === 0 && seenLight;
   function showStatus() {
-    const sent = S.sent ? '　已送出 ' + S.sent : '';
     status.textContent = {
-      search: spotted() ? '探照燈照到你了' : '用手電筒讓搜救員發現你', found: '你被發現了', receiving: (S.hard ? '用手電筒打出 ' + S.word : '求救燈號發送中') + sent,
-      decoding: '搜救員正在解讀' + sent, dispatch: '搜救員讀懂了，正在呼叫支援', rescue: N.rescueClock.time() < N.rescueClock.call ? '搜救員正在呼叫支援' : S.unit === 'heli' ? '直升機正在接近' : '地面搜救隊正在接近'
+      search: spotted() ? '照到你了，別放開' : '', found: '', receiving: S.sent ? '已送出 ' + S.sent : '',
+      decoding: '對方正在解讀', dispatch: '對方正在呼叫支援', rescue: ''
     }[S.state] || '';
   }
 
@@ -250,44 +239,43 @@
     center.textContent = '';
     center.className = 'home' + (introduced ? ' seen' : '');
     introduced = true;
-    center.append(contours(), title('夜山尋光', '受困者'), element('p', 'soft', '你在山裡迷路了，用光讓搜救員找到你'));
-    const toggle = element('div', 'toggle');
-    center.append(toggle);
+    const note = element('div', 'note'), toggle = element('div', 'toggle');
+    note.append(toggle);
     [['簡易', false], ['困難', true]].forEach(([text, value]) => {
-      button(text, () => { hard = value; home(); }, hard === value ? 'on' : '', toggle);
+      const b = button(text, () => { hard = value; home(); }, hard === value ? 'on' : '', toggle);
+      b.ariaPressed = hard === value;
     });
     let input = null;
-    if (hard) {
-      center.append(element('p', 'soft', '被發現後會拿到一個單字，自己按手電筒打出摩斯密碼'));
-    } else {
-      const note = element('div', 'note'), label = element('label', '', '寫下求救字（2～6 個英文字母）');
+    if (hard) note.append(element('p', 'rule', '被發現後拿到單字，自己按燈打出來'));
+    else {
+      const label = element('label', '', '寫下求救字'), code = element('div', 'code'), preview = () => { code.textContent = ''; code.append(morse(word)); };
       input = element('input');
       Object.assign(input, { id: 'word', maxLength: 6, autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, value: word });
       label.htmlFor = 'word';
-      const code = element('div'), preview = () => { code.textContent = ''; code.append(morse(word)); };
       input.oninput = () => { word = input.value = input.value.toUpperCase().replace(/[^A-Z]/g, ''); preview(); };
       preview();
       note.append(label, input, code);
-      center.append(note);
     }
-    button('我準備好了', () => {
+    button('準備好了', () => {
       if (!hard && !/^[A-Z]{2,6}$/.test(word)) { notify('請寫 2 到 6 個英文字母'); return; }
       if (input) input.blur();
       N.audio.unlock();
       link.send('ready', { hard, word: hard ? null : word });
-    }, 'primary');
-    button('紀錄', () => link.send('history'), 'link');
+    }, 'sign', note);
+    center.append(title('夜山尋光'), note);
+    button('過去的紀錄', () => link.send('history'), 'link');
   }
   function waitScreen() {
-    center.append(morse('READY', { step: .12 }), element('h2', '', '準備好了'), element('p', 'soft', '等搜救員完成裝置檢查'));
+    center.append(morse('READY', { step: .12 }), element('p', 'soft', '等搜救員檢查裝置'));
   }
   function play() { choose(0); }
   function rescue() { received = departed = false; center.className = 'low'; }
   function done() {
     center.className = 'ending';
     const scroll = element('div', 'scroll');
-    scroll.append(N.ui.report(S.report || {}, [['你的難度', S.hard ? '困難' : '簡易']]));
-    center.append(scroll, element('p', 'soft', '等搜救員開始下一次任務'));
+    scroll.append(N.ui.report(S.report || {}, [['難度', S.hard ? '困難' : '簡易']]));
+    center.append(scroll);
+    N.audio.tap(110, .5, 3.5);
   }
   function showHistory(rows) {
     overlay.textContent = '';
@@ -299,8 +287,10 @@
         RESULTS[r.result] || r.result, r.seconds === null ? '—' : r.seconds + ' 秒'].forEach(text => line.append(element('span', '', text)));
       list.append(line);
     });
-    overlay.append(element('h2', '', '紀錄'), list);
-    button('返回', hideOverlay, '', overlay);
+    const note = element('div', 'note wide');
+    note.append(element('h2', '', '過去的紀錄'), list);
+    button('收起', hideOverlay, 'sign', note);
+    overlay.append(note);
     overlay.classList.add('show');
   }
 
@@ -318,15 +308,13 @@
     const auto = !S.hard && S.state !== 'search';
     if (prop === 0) {
       const waiting = S.state === 'found';
-      useText.textContent = waiting ? '等一下' : auto ? '自動閃爍中' : '按住打燈';
+      useText.textContent = waiting ? '等一下' : auto ? '自動發送' : S.state === 'search' ? '按住' : '短點長劃';
       use.disabled = auto || waiting;
-      tip.textContent = waiting ? '搜救員正在拿出筆記本' : auto ? '燈號會自動重複，不用按' : S.state === 'search' ? (spotted() ? '按住不要放，亮滿 3 秒就會被找到' : '按住亮燈，放開熄燈') : '短按是點，長按是劃，字母之間停一秒';
     } else if (prop === 1) {
-      useText.textContent = '按住吹哨'; use.disabled = false; tip.textContent = '搜救員的電腦會聽到哨音';
+      useText.textContent = '吹哨'; use.disabled = false;
     } else {
       const again = S.hard && ['receiving', 'decoding'].includes(S.state);
-      useText.textContent = again ? '從頭重打' : '紙條'; use.disabled = !again;
-      tip.textContent = again ? '打錯時按這裡，重新開始' : '';
+      useText.textContent = again ? '重打' : ''; use.disabled = !again;
     }
   }
   function press() {
@@ -351,12 +339,14 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
   addEventListener('contextmenu', e => e.preventDefault());
 
-  let holdTimer = null;
+  let holdTimer = null, heldAt = 0;
   stop.onpointerdown = () => {
     stop.classList.add('holding');
+    heldAt = performance.now();
     holdTimer = setTimeout(() => { link.send('stop'); buzz(200); cancelHold(); }, 800);
   };
   const cancelHold = () => { clearTimeout(holdTimer); stop.classList.remove('holding'); };
+  stop.onclick = () => { if (performance.now() - heldAt < 800) notify('按住才會停止'); };
   ['pointerup', 'pointercancel'].forEach(name => addEventListener(name, cancelHold));
   stop.onpointerleave = cancelHold;
 
@@ -370,12 +360,12 @@
     last = now;
     if (running) t += dt;
     world.updateLight(dt, true);
-    scene.fog.density += ((S && S.fog ? .017 : .0055) - scene.fog.density) * Math.min(1, dt);
+    scene.fog.density += ((S && S.fog ? .0115 : .0042) - scene.fog.density) * Math.min(1, dt);
 
     // 探照燈：搜尋時左右掃，發現後照向受困者
     const found = S && S.found && view !== 'home';
     const sweep = Math.PI / 6 + Math.sin(now / 4200) * .9;
-    aim.lerp(found || (S && spotted()) ? eye : V(Math.sin(sweep) * 70, 4, -Math.cos(sweep) * 70), Math.min(1, dt * 3));
+    aim.lerp(found || (S && spotted()) ? eye : V(Math.sin(sweep) * N.DISTANCE, eye.y, -Math.cos(sweep) * N.DISTANCE), Math.min(1, dt * 3));
     searchlight.target.position.copy(aim);
     const facing = Math.max(0, 1 - aim.distanceTo(eye) / 28);
     lens.scale.setScalar(4 + 15 * facing);
@@ -400,7 +390,7 @@
     if (view === 'rescue') {
       const clock = N.rescueClock, e = clock.time() - clock.call, length = clock.arrive - clock.call, air = S.unit === 'heli';
       const f = finaleAt ? (now - finaleAt) / 1000 : -1, r = rescuers.update(S.unit, e, length, f, running ? dt : 0, now);
-      if (e > 0 && !departed) { departed = true; chapter('救援出發', air ? '抬頭看，直升機來了' : '前方有頭燈靠近'); showStatus(); }
+      if (e > 0 && !departed) { departed = true; chapter(air ? '聽，直升機' : '有燈靠近'); showStatus(); }
       if (e > 0) {
         goal = r.focus.clone();
         // 直升機到頭頂後，視線跟著吊下來的隊員
@@ -416,8 +406,7 @@
       const sound = running ? r.near : 0;
       if (air) N.audio.rotor(sound); else N.audio.steps(sound);
       if (e > length + .1 && f < 0 && !center.childNodes.length && !received) {
-        center.append(element('h2', '', air ? '直升機到了' : '搜救隊到了'));
-        button('收到', () => { received = link.send('received'); if (received) center.textContent = ''; }, 'primary');
+                button('收到', () => { received = link.send('received'); if (received) center.textContent = ''; }, 'got');
         buzz([200, 100, 200]);
       }
       if (f > N.FINALE) { view = 'done'; t = 0; center.textContent = ''; done(); look.set(0, 40, 0); }
@@ -429,15 +418,42 @@
     const after = finaleAt ? Math.abs((now - finaleAt) / 1000 - N.FINALE) : 9;
     dark = after < .6 ? 1 - after / .6 : Math.max(0, dark - dt * 1.4);
     fade.style.opacity = dark;
-    veil.classList.toggle('show', view !== 'play' && view !== 'rescue');
+    veil.classList.toggle('show', view === 'wait' || view === 'done');
     look.lerp(goal, Math.min(1, dt * quick));
     camera.position.set(stand.x, stand.y + Math.sin(now / 1500) * .03, stand.z);
     camera.lookAt(look);
+    placeUse();
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
+  // 按鈕是圍著手上道具的光圈，跟著道具在畫面上的位置
+  const spotAt = V(0, 0, 0);
+  function placeUse() {
+    if (controls.hidden) return;
+    camera.updateMatrixWorld();
+    PROPS[prop].mesh.getWorldPosition(spotAt).project(camera);
+    const y = prop === 2 ? innerHeight - 190 : (1 - spotAt.y) / 2 * innerHeight, x = prop === 2 ? innerWidth / 2 : (spotAt.x + 1) / 2 * innerWidth;
+    use.style.left = Math.max(84, Math.min(innerWidth - 84, x)) + 'px';
+    use.style.top = Math.min(innerHeight - 170, y) + 'px';
+  }
 
   drawPaper();
-  if (code || session) { status.textContent = '正在連線…'; connect(); } else askCode();
+  Promise.all([document.fonts.load('30px "Mountain Hand"'), document.fonts.load('600 30px "Mountain Serif"')]).then(drawPaper);
+  if (new URLSearchParams(location.search).has('view')) hideOverlay();
+  else if (code || session) { status.textContent = '正在連線…'; connect(); } else askCode();
+  // 只看畫面：?view=home|play|hard|rescue|done|paused|history，資料是示範用
+  const demo = new URLSearchParams(location.search).get('view');
+  if (demo) {
+    if (link) link.close();
+    connected = true;
+    link = { send: () => true, close() {} };
+    S = {
+      state: { home: 'pairing', play: 'search', hard: 'receiving', history: 'pairing' }[demo] || demo, online: { console: true, device: false }, reason: 'lost_device', hard: demo === 'hard', word: demo === 'home' ? '' : 'SOS', sent: 'S',
+      found: demo === 'hard', spot_seconds: 3, unit: 'heli', report: { word: 'SOS', seconds: 96, wrong: 1, unit: 'heli', bearing: 26, simulated: true, phases: { search: 22, receiving: 18, decoding: 15, dispatch: 20, rescue: 16 } }
+    };
+    if (demo === 'rescue') N.rescueClock.set({ ms: 14500, call_ms: 4000, arrive_ms: 14000, running: true });
+    sync();
+    if (demo === 'history') showHistory([{ started: Date.now() / 1000, word: 'SOS', result: 'completed', seconds: 96 }, { started: Date.now() / 1000, word: 'HELP', result: 'cancelled', seconds: 31 }]);
+  }
   requestAnimationFrame(frame);
 })(window.N);

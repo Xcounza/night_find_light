@@ -77,15 +77,6 @@
     }
     return d + 'Z';
   }
-  function contours(className, count = 11) {
-    const s = svg('svg', { viewBox: '0 0 800 600', class: 'contours ' + (className || ''), 'aria-hidden': 'true', preserveAspectRatio: 'xMidYMid slice' });
-    for (let i = 0; i < count; i++) {
-      const path = svg('path', { d: ring(330, 330, 34 + i * 44, 1.7, .72), pathLength: 1 }, s);
-      path.style.animationDelay = i * .09 + 's';
-    }
-    return s;
-  }
-
   function title(text, sub) {
     const box = el('div', 'title'), h = el('h1');
     h.setAttribute('aria-label', text);
@@ -95,24 +86,9 @@
       h.append(s);
     });
     const line = el('div', 'title-line');
-    line.append(morse('SOS', { delay: 1.7, step: .13 }), el('span', '', sub));
-    box.append(h, el('i', 'sweep'), line);
-    return box;
-  }
-
-  // 裝置連線圖：nodes = [{ icon, name, text, ok }]，中間以線相連；線的狀態看右邊（center 左側則看左邊）
-  function links(nodes, center) {
-    const box = el('div', 'links');
-    nodes.forEach((n, i) => {
-      if (i) {
-        const other = i <= center ? nodes[i - 1] : n;
-        box.append(el('i', 'wire ' + (other.ok ? 'on' : 'off')));
-      }
-      const node = el('div', 'node ' + (n.ok ? 'on' : 'off')), chip = el('span', 'chip');
-      chip.append(icon(n.icon));
-      node.append(chip, el('strong', '', n.name), el('small', '', n.text || ''));
-      box.append(node);
-    });
+    line.append(morse('SOS', { delay: 1.7, step: .13 }));
+    if (sub) line.append(el('span', '', sub));
+    box.append(h, line);
     return box;
   }
 
@@ -124,7 +100,8 @@
     box.textContent = '';
     box.className = '';
     void box.offsetWidth;
-    box.append(el('strong', '', text), el('i'), el('span', '', sub));
+    box.append(el('strong', '', text));
+    if (sub) box.append(el('span', '', sub));
     box.className = 'show';
     clearTimeout(chapterTimer);
     chapterTimer = setTimeout(() => { box.className = ''; }, 2400);
@@ -186,9 +163,13 @@
     const box = el('section', 'dossier'), left = el('div', 'dossier-map'), right = el('div', 'dossier-body');
     left.append(map(r), el('span', 'bearing', `方位 ${Math.round(r.bearing || 0)}°${r.simulated ? '（模擬）' : ''}`), el('div', 'seal', '已尋獲'));
     const head = el('header');
-    head.append(el('small', '', '搜救任務報告'), el('h2', '', r.unit === 'heli' ? '直升機完成吊掛救援' : '地面搜救隊完成救援'));
+    head.append(el('h2', '', r.unit === 'heli' ? '直升機吊掛救援' : '搜救隊徒步救援'));
     const word = el('div', 'dossier-word');
-    word.append(morse(r.word || '', { letters: true, delay: 1.5, step: .07 }));
+    const code = morse(r.word || '', { letters: true, delay: 1.5, step: .07 });
+    // 長單字縮小到一行放得下（寬度以 em 估計）
+    const wide = [...(r.word || '')].reduce((sum, ch) => sum + .9 + [...(MORSE[ch] || '')].reduce((w, s) => w + (s === '-' ? 1.18 : .58), 0), 0);
+    code.style.fontSize = Math.min(1, 10.5 / (wide || 1)) + 'em';
+    word.append(code);
     const numbers = el('div', 'numbers');
     [[r.seconds || 0, '秒', '總時間'], [r.wrong || 0, '次', '解讀錯誤']].forEach(([value, unit, name]) => {
       const cell = el('div'), big = el('b');
@@ -219,5 +200,5 @@
     return box;
   }
 
-  N.ui = { MORSE, el, svg, icon, morse, contours, title, links, chapter, report, still };
+  N.ui = { MORSE, el, svg, icon, morse, title, chapter, report, still };
 })(window.N = window.N || {});

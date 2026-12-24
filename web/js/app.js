@@ -1,13 +1,14 @@
 // 搜救員畫面。流程與正確答案都由後端決定，這裡只負責顯示與送出操作
 (function (N) {
   const $ = id => document.getElementById(id);
-  const { el: element, icon, morse, contours, title, links, chapter } = N.ui;
+  const { el: element, title, chapter } = N.ui;
   const center = $('center'), subtitle = $('subtitle'), hint = $('hint'), keys = $('keys'), hud = $('hud'),
     tint = $('tint'), iris = $('iris'), overlay = $('overlay'), corner = $('corner'), toast = $('toast'),
-    scope = $('scope'), veil = $('veil'), compass = $('compass'), ring = $('ring');
+    scope = $('scope'), compass = $('compass'), ring = $('ring');
   let world;
   try {
-    world = N.createWorld();
+    // 首頁鏡頭站在塔下，望向塔頂的路上不種樹
+    world = N.createWorld({ keepClear: (x, z) => x > 0 && x < 62 && Math.abs(z + 2) < 17 });
   } catch (error) {
     center.textContent = '無法啟動 3D：' + error.message;
     return;
@@ -15,7 +16,8 @@
   const { renderer, scene, camera, rig, flash, victim } = world;
   const book = N.createNotebook(camera);
   const cabin = N.createCabin(scene, renderer);
-  const rescuers = N.createRescue(world);
+  N.createTower(scene, world.height);
+  const rescuers = N.createRescue(world), props = N.createProps(scene, camera, cabin);
   const ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
   // 開發用：?scene=walk 或 ?scene=phone 直接看該場景，不連後端
   const jump = new URLSearchParams(location.search).get('scene');
@@ -24,9 +26,10 @@
     stop_console: '你按下了停止', stop_phone: '受困者按下了緊急停止', lost_console: '主控台曾經斷線',
     lost_phone: '手機斷線', lost_device: '主控板斷線', device_timeout: '主控板沒有回應指令', device_error: '主控板回報錯誤'
   };
-  const CHECKS = { phone: '手機', board: '主控板', oled: 'OLED 螢幕', dht: '溫濕度感測', light: '求救燈、探照燈與光感測', buzzer: '蜂鳴器' };
+  const CHECKS = { phone: '手機', board: '主控板', oled: 'OLED 螢幕', dht: '溫濕度感測', light: '燈光與光感測', buzzer: '蜂鳴器' };
   const RESULTS = { completed: '完成', completed_no_reply: '完成（未確認）', cancelled: '取消', interrupted: '中斷' };
   const GROUP = { walk: 'indoor', phone: 'indoor', call: 'indoor' };
+  const NO_STOP = ['idle', 'pairing', 'paused', 'done'];
   const SCENE_OF = {
     idle: 'home', pairing: 'pairing', check: 'check', search: 'search', found: 'search', receiving: 'search',
     decoding: 'search', dispatch: 'indoor', rescue: 'rescue', done: 'result'
@@ -39,27 +42,23 @@
   let S = null;            // 後端送來的最新狀態
   let state = '', t = 0, yaw = 0, targetYaw = 0, lit = true, open = false, lightOn = false, direction = 0;
   let hang = -1, walkFrom = 0, wiping = null, grading = false, waiting = [], pairInfo = null;
-  let choosing = false, finaleAt = 0, drawn = '', introduced = false, announced = '', quietAt = 0;
+  let choosing = false, finaleAt = 0, drawn = '', introduced = false, announced = '', idleAt = 0, page = '', lean = 0, rung = false;
   const held = {};
 
   // ---------- 畫面工具 ----------
+  // 提示只有幾個字和鍵帽；操作過就熄滅，停住一陣子才再亮
   function say(text, chips = []) {
     if (hint.textContent !== text || chips.length !== keys.childNodes.length) wake();
-    if (hint.textContent !== text) {
-      hint.textContent = text;
-      hint.style.animation = 'none';
-      void hint.offsetWidth;
-      hint.style.animation = '';
-    }
+    hint.textContent = text;
     keys.textContent = '';
     chips.forEach(([key, label, action, holdName]) => {
       const b = element('button');
-      b.append(element('kbd', '', key), label);
+      b.append(element('kbd', '', key), element('span', '', label));
       if (holdName) {
         b.onpointerdown = () => { held[holdName] = true; steer(); };
         b.onpointerup = b.onpointerleave = b.onpointercancel = () => { held[holdName] = false; steer(); };
       } else {
-        b.onclick = () => { b.blur(); action(); };
+        b.onclick = () => { b.blur(); used(); action(); };
       }
       keys.appendChild(b);
     });
@@ -71,24 +70,19 @@
     parent.appendChild(b);
     return b;
   }
-  // 提示剛出現時清楚，過幾秒沒有變化就淡下去
-  function wake() { quietAt = performance.now() + 7000; hud.classList.remove('quiet'); }
-  // 電影字幕；說話時旁邊有聲波
+  function wake() { hud.classList.remove('spent'); idleAt = Infinity; }
+  function used() { hud.classList.add('spent'); idleAt = performance.now() + 8000; }
   function speak(text) {
-    if (subtitle.dataset.text === text) return;
-    subtitle.dataset.text = text;
+    if (subtitle.textContent === text) return;
     subtitle.textContent = '';
-    if (!text) return;
-    const wave = element('span', 'wave');
-    for (let i = 0; i < 9; i++) wave.append(element('i'));
-    subtitle.append(wave, element('span', 'line', text));
+    if (text) subtitle.append(element('span', 'line', text));
   }
   // 內容相同就不重畫，動畫才不會一直重來
   function changed(key) { if (drawn === key) return false; drawn = key; return true; }
   function clear() {
     center.textContent = '';
     center.className = '';
-    drawn = '';
+    drawn = page = '';
     choosing = false;
     speak('');
     say('');
@@ -102,13 +96,13 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
   }
-  // 圓形收合轉場：收到全黑時執行 change；結束後再對一次後端狀態
+  // 轉場：畫面跟著場景動作暗下，全黑時執行 change；結束後再對一次後端狀態
   function wipe(change) {
     if (!wiping) wiping = { t: 0, change };
   }
 
   // ---------- 後端 ----------
-  let link = { send: () => false };
+  let connected = true, link = { send: () => false };
   function onMessage(type, p) {
     if (type === 'state') {
       if (S && S.state === 'rescue' && p.state === 'done') finaleAt = performance.now();
@@ -128,7 +122,7 @@
     else if (type === 'rx') { waiting.push(p); }
     else if (type === 'graded') grade(p.ok);
     else if (type === 'whistle') { N.audio.whistle(p.on); if (p.on) notify('遠方傳來哨音'); }
-    else if (type === 'refused') { speak('山區起霧，直升機無法起飛，請改派地面隊。'); }
+    else if (type === 'refused') { props.refuse(); speak('山區起霧，直升機無法起飛，請改派地面隊。'); }
     else if (type === 'note') notify(p.text);
     else if (type === 'error') { notify(p.text); if (p.type === 'answer') grading = false; }
   }
@@ -139,23 +133,21 @@
     if (S.state === 'search' || S.state === 'pairing') announced = '';
     if (!now || announced === now || announced === 'decoding' || open) return;
     announced = now;
-    if (now === 'found') chapter('找到受困者', '正在鎖定光的方位');
-    else chapter('收到完整訊號', '寫下你解讀的字');
+    if (now === 'found') chapter('找到受困者');
+    else chapter('收到完整訊號');
   }
 
   // 讓畫面跟上後端狀態；可重複呼叫
   function sync() {
     if (!S || jump) return;
     showOverlay();
-    showCorner();
     spotting();
     if (S.bearing !== null) world.placeVictim(S.bearing);
     if (S.state === 'paused') { N.audio.whistle(false); return; }
     if (wiping || grading) return;
     const want = SCENE_OF[S.state], now = GROUP[state] || state;
     if (want === now) {
-      if (want === 'pairing') drawPairing();
-      if (want === 'check') drawCheck();
+      if (want === 'pairing' || want === 'check') drawDuty(center, want);
       if (want === 'search') searchHud();
       return;
     }
@@ -167,200 +159,210 @@
   }
 
   function showOverlay() {
-    overlay.textContent = '';
     const paused = S && S.state === 'paused';
-    overlay.classList.toggle('show', !connected || paused);
-    if (!connected) {
-      overlay.append(element('h2', '', '後端沒有回應'), element('p', '', '正在重新連線…'));
-    } else if (paused) {
-      overlay.append(element('h2', '', '任務暫停'), element('p', '', REASONS[S.reason] || S.reason));
-      overlay.append(links([
-        { icon: 'phone', name: '手機', ok: S.online.phone, text: S.online.phone ? '已連線' : '斷線' },
-        { icon: 'console', name: '主控台', ok: true, text: '已連線' },
-        { icon: 'board', name: '主控板', ok: S.online.device, text: S.online.device ? '已連線' : '斷線' }], 1));
-      const row = element('div', 'buttons');
-      button('繼續任務', () => link.send('resume'), row).disabled = !(S.online.phone && S.online.device);
-      button('結束任務', () => link.send('end'), row);
-      overlay.append(row);
+    overlay.className = !connected ? 'show lost' : paused ? 'show' : '';
+    center.style.visibility = connected && paused ? 'hidden' : '';
+    if (connected && paused) {
+      drawDuty(overlay, 'paused');
+      return;
     }
-  }
-  function showCorner() {
-    corner.textContent = '';
-    if (S.env) {
-      const w = element('span', 'weather' + (S.fog ? ' fog' : ''));
-      w.append(element('b', '', S.env.temperature.toFixed(0) + '°'), element('span', '', '濕度 ' + S.env.humidity.toFixed(0) + '%'), element('span', '', S.fog ? '起霧' : '晴朗'));
-      corner.append(w);
-    }
-    if (S.state !== 'idle' && !['pairing', 'paused', 'done'].includes(S.state)) {
-      const b = button('停止', () => link.send('stop'), corner);
-      b.className = 'danger';
-      b.title = '也可以按 Esc';
-    }
+    overlay.textContent = '';
+    if (!connected) overlay.append(element('p', '', '後端沒有回應，重新連線中'));
   }
 
-  // ---------- 首頁、設定、紀錄 ----------
+  // ---------- 首頁：塔下的路標 ----------
+  const start = () => link.send('new_mission', { hard: settings.hard, fog_threshold: settings.fog });
+  const signs = [
+    [1.34, 2.1, .44, 116, .02, '開始搜救', start],
+    [.85, 1.9, .34, 96, -.025, '難度', () => { settings.hard = !settings.hard; save(); writeSigns(); }],
+    [.44, 1.32, .31, 120, .03, '紀錄', records],
+    [.07, 1.32, .31, 120, -.02, '設定', openSettings],
+    [-.27, 1.2, .26, 112, .015, '全螢幕', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => notify('這個瀏覽器不支援全螢幕'))]
+  ].map(([y, w, h, size, tilt, text, action]) => {
+    const b = props.board(y, w, h, size, tilt);
+    return Object.assign(b, { text, spot: props.spot(text, b.middle, b.size, action) });
+  });
+  function writeSigns() {
+    signs.forEach(b => b.write(b.text, b.text === '難度' ? (settings.hard ? '困難' : '簡易') : ''));
+    signs[1].spot.b.textContent = '難度：' + (settings.hard ? '困難' : '簡易');
+  }
+  writeSigns();
+  document.fonts.load('600 40px "Mountain Serif"').then(writeSigns);
+
   function home() {
     state = 'home'; clear(); open = false; lit = true; lightOn = false;
     cabin.door.rotation.y = 0; cabin.hangUp(); book.reset();
     center.className = 'home' + (introduced ? ' seen' : '');
     introduced = true;
-    center.append(contours('home-lines'), title('夜山尋光', '山區夜間搜救模擬'));
-    const menu = element('nav', 'menu');
-    const item = (text, value, action) => {
-      const b = button('', action, menu);
-      b.append(element('span', '', text), element('em', '', value));
-      return b;
-    };
-    item('開始搜救', '', () => link.send('new_mission', { hard: settings.hard, fog_threshold: settings.fog })).classList.add('first');
-    const level = () => settings.hard ? '困難　自己抄點劃' : '簡易　自動抄寫';
-    item('難度', level(), b => { settings.hard = !settings.hard; save(); b.lastChild.textContent = level(); });
-    item('任務紀錄', '', records);
-    item('設定', '', openSettings);
-    item('全螢幕', '', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => notify('這個瀏覽器不支援全螢幕')));
-    center.append(menu);
+    center.append(title('夜山尋光'));
   }
-  function dialog(name) {
-    center.textContent = '';
-    center.className = 'reading';
-    const box = element('div', 'panel dialog');
-    box.append(element('h2', '', name));
+  // 離開首頁、翻開日誌
+  function turnTo(name, draw) {
+    if (wiping) { wiping.next = () => turnTo(name, draw); return; }   // 轉場中按的先記住，結束後接著做
+    wipe(() => { center.textContent = ''; center.className = ''; drawn = ''; page = name; if (name) draw(); else home(); });
+  }
+  function openSettings() { turnTo('settings', () => drawDuty(center, 'settings')); }
+
+  // 日誌：左頁是歷次任務，右頁是選到的那一次的過程
+  function ledger(name) {
+    const box = element('section', 'ledger ' + name), left = element('div', 'leaf'), right = element('div', 'leaf'), marks = element('div', 'marks-row');
+    box.append(left, right, marks);
     center.append(box);
-    return box;
+    return { left, right, marks };
   }
-  function openSettings() {
-    const box = dialog('設定');
-    [['fog', '起霧濕度門檻', 30, 100, '%'], ['volume', '音量', 0, 100, '%']].forEach(([key, name, min, max, suffix]) => {
-      const row = element('label', 'slider'), input = element('input'), value = element('output', '', settings[key] + suffix);
-      Object.assign(input, { type: 'range', min, max, value: settings[key] });
-      input.oninput = () => {
-        settings[key] = Number(input.value);
-        value.textContent = input.value + suffix;
-        N.audio.setVolume(settings.volume / 100);
-        save();
-      };
-      row.append(element('span', '', name), input, value);
-      box.append(row);
+  function records() {
+    turnTo('records', async () => {
+      const { left, right, marks } = ledger('list');
+      button('回首頁', () => turnTo('', null), marks);
+      left.append(element('h2', '', '任務紀錄'));
+      const table = element('div', 'rows');
+      left.append(table);
+      try {
+        const rows = await (await fetch('/api/missions')).json();
+        if (!rows.length) table.textContent = '還沒有紀錄';
+        rows.forEach((r, i) => {
+          const line = element('button', 'row');
+          [new Date(r.started * 1000).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }),
+            r.word || '—', (RESULTS[r.result] || r.result) + (r.simulated ? '・模擬' : ''), r.seconds === null ? '—' : r.seconds + ' 秒']
+            .forEach(text => line.append(element('span', '', text)));
+          line.onclick = () => {
+            table.querySelectorAll('.on').forEach(x => x.classList.remove('on'));
+            line.classList.add('on');
+            missionLog(r, right);
+          };
+          table.append(line);
+          if (!i) line.click();
+        });
+      } catch (error) {
+        table.textContent = '讀取失敗：' + error.message;
+      }
     });
-    button('完成', home, box);
   }
-  async function records() {
-    const box = dialog('任務紀錄');
-    const table = element('div', 'records');
-    box.append(table);
+  async function missionLog(r, leaf) {
+    const list = element('div', 'rows log');
+    leaf.textContent = '';
+    leaf.append(element('h2', '', `第 ${r.id} 次　答錯 ${r.wrong} 次`), list);
     try {
-      const rows = await (await fetch('/api/missions')).json();
-      if (!rows.length) table.textContent = '還沒有紀錄';
-      rows.forEach(r => {
-        const line = element('button', 'record');
-        [new Date(r.started * 1000).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-          r.word || '—', RESULTS[r.result] || r.result, r.seconds === null ? '—' : r.seconds + ' 秒', '答錯 ' + r.wrong + (r.simulated ? '　模擬' : '')]
-          .forEach(text => line.append(element('span', '', text)));
-        line.onclick = () => missionLog(r.id);
-        table.append(line);
-      });
-    } catch (error) {
-      table.textContent = '讀取失敗：' + error.message;
-    }
-    button('返回', home, box);
-  }
-  async function missionLog(id) {
-    const box = dialog('任務 ' + id + ' 的過程'), list = element('div', 'records log');
-    box.append(list);
-    try {
-      const log = await (await fetch('/api/missions/' + id)).json();
+      const log = await (await fetch('/api/missions/' + r.id)).json();
       const lines = [
         ...log.events.map(e => [e.ts, e.source, e.name, e.detail === '{}' ? '' : e.detail]),
         ...log.commands.map(c => [c.ts, '指令', c.name, c.status + (c.latency_ms === null ? '' : ' ' + c.latency_ms + ' ms')])
       ].sort((a, b) => a[0] - b[0]);
       lines.forEach(([ts, ...rest]) => {
-        const line = element('div', 'record');
+        const line = element('div', 'row');
         [new Date(ts * 1000).toLocaleTimeString('zh-TW', { hour12: false }), ...rest].forEach(text => line.append(element('span', '', text)));
         list.append(line);
       });
     } catch (error) {
       list.textContent = '讀取失敗：' + error.message;
     }
-    button('返回', records, box);
   }
 
-  // ---------- 配對與自檢 ----------
+  // ---------- 日誌的值勤頁：配對、出發前檢查、暫停、設定 ----------
+  // 每一項的狀態與寫在後面的小字
+  function marksOf(mode) {
+    const wait = ['wait', ''], link2 = (up, ready, text) => up ? [ready ? 'ok' : 'run', text] : wait;
+    if (mode === 'pairing') return { phone: link2(S.online.phone, S.ready, S.ready ? '' : '準備中'), board: link2(S.online.device, true, S.simulated ? '模擬' : '') };
+    if (mode === 'paused') return { phone: S.online.phone ? ['ok', ''] : ['fail', '斷線'], board: S.online.device ? ['ok', ''] : ['fail', '斷線'] };
+    return Object.fromEntries(Object.keys(CHECKS).map(key => {
+      const c = S.checks[key] || { status: 'wait' };
+      return [key, [c.status, c.status === 'fail' ? c.detail || '異常' : '']];
+    }));
+  }
+  const PEN = { ok: 'M4 13l5 6L21 3', fail: 'M5 5l14 14M19 4L5 20', run: 'M5 12h14', ask: 'M5 12h14' };
+  let penned = {};   // 已經寫上的記號，重畫時不再重寫一次
+  function checklist(info) {
+    const list = element('ul', 'checks');
+    Object.entries(CHECKS).forEach(([key, name]) => {
+      const [mark, text] = info[key] || ['wait', ''];
+      if (!info[key] && S.state === 'paused') return;   // 暫停時只看兩個連線
+      const line = element('li', mark), pen = N.ui.svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+      N.ui.svg('rect', { x: 2, y: 4, width: 18, height: 17 }, pen);
+      if (PEN[mark]) N.ui.svg('path', { d: PEN[mark], pathLength: 1, class: penned[key] === mark ? '' : 'new' }, pen);
+      penned[key] = mark;
+      line.append(pen, element('span', '', name), element('small', '', text));
+      list.append(line);
+    });
+    return list;
+  }
+  const DIALS = [{ key: 'fog', name: '起霧濕度', min: 30, max: 100 }, { key: 'volume', name: '音量', min: 0, max: 100 }];
+  // 頁角的鋼筆速寫：瞭望台
+  function sketch() {
+    const s = N.ui.svg('svg', { viewBox: '0 0 200 210', class: 'sketch', 'aria-hidden': 'true' });
+    ['M62 58L100 34L138 58ZM70 58V82H130V58M85 58V82M100 58V82M115 58V82', 'M54 84H146M56 72V84M144 72V84M54 72H68M132 72H146',
+      'M66 86L44 194M134 86L156 194M88 86L82 194M112 86L118 194', 'M61 110L145 138M139 110L55 138M55 138L151 168M145 138L49 168M49 168L156 194M151 168L44 194',
+      'M8 196C40 190 60 198 100 195S170 190 194 197', 'M20 194L30 160L40 194M24 180H36M164 194L174 166L184 194M168 182H180', 'M138 66L190 50M138 70L192 74']
+      .forEach((d, i) => { N.ui.svg('path', { d, pathLength: 1 }, s).style.animationDelay = i * .12 + 's'; });
+    return s;
+  }
+  function drawDuty(host, mode) {
+    const info = mode === 'settings' ? {} : marksOf(mode);
+    const key = JSON.stringify([mode, info, S && S.ready, mode === 'pairing' && pairInfo && pairInfo.code, mode === 'paused' && S.reason]);
+    if (host.dataset.key === key && host.firstChild) return;
+    const again = host.dataset.mode === mode && host.firstChild;
+    if (!again) penned = {};
+    host.dataset.key = key;
+    host.dataset.mode = mode;
+    host.textContent = '';
+    const page2 = element('section', 'ledger duty' + (again ? ' still' : '')), left = element('div', 'leaf slip ' + mode), right = element('div', 'leaf'), marks = element('div', 'marks-row');
+    page2.append(left, right, marks);
+    if (mode === 'pairing') {
+      const ready = S.ready && S.online.device;
+      if (pairInfo) {
+        const qr = element('img');
+        qr.src = pairInfo.qr;
+        qr.alt = '手機配對 QR code，網址 ' + pairInfo.url;
+        left.append(qr, element('b', 'code', pairInfo.code), element('small', '', pairInfo.url.replace(/^https?:\/\//, '')));
+      }
+      right.append(element('h2', '', '出發前檢查'), checklist(info));
+      if (!ready) right.append(element('p', 'aside', !S.online.phone ? '用手機掃描左頁' : !S.ready ? '等受困者準備' : '等主控板連線'));
+      if (ready) button('開始自檢', () => link.send('start_check'), marks);
+      button('回首頁', () => link.send('end'), marks);
+    } else if (mode === 'check') {
+      const failed = Object.keys(info).some(k => info[k][0] === 'fail'), ask = info.buzzer[0] === 'ask';
+      left.append(sketch());
+      right.append(element('h2', '', '出發前檢查'), checklist(info));
+      if (ask) {
+        const row = element('p', 'answers');
+        row.append(element('span', '', '聽到嗶聲了嗎？'));
+        button('聽到了', () => link.send('heard', { ok: true }), row);
+        button('沒聽到', () => link.send('heard', { ok: false }), row);
+        right.append(row);
+      }
+      if (failed) button('重新檢查', () => link.send('start_check'), marks);
+    } else if (mode === 'paused') {
+      left.append(sketch());
+      right.append(element('h2', 'fault', '任務暫停'), element('p', '', REASONS[S.reason] || S.reason), checklist(info));
+      if (S.online.phone && S.online.device) button('繼續任務', () => link.send('resume'), marks);
+      else right.append(element('p', 'aside', '等裝置連回來'));
+      button('結束任務', () => link.send('end'), marks);
+    } else {
+      left.append(sketch());
+      right.append(element('h2', '', '設定'));
+      DIALS.forEach(k => {
+        const line = element('label', 'ruler'), value = element('b', '', settings[k.key] + '%'), input = element('input');
+        Object.assign(input, { type: 'range', min: k.min, max: k.max, value: settings[k.key] });
+        line.append(element('span', '', k.name), value, input);
+        right.append(line);
+        input.oninput = () => {
+          settings[k.key] = Number(input.value);
+          value.textContent = input.value + '%';
+          N.audio.setVolume(settings.volume / 100);
+          save();
+        };
+      });
+      button('完成', () => turnTo('', null), marks);
+    }
+    host.append(page2);
+  }
   function pairing() {
     state = 'pairing'; clear();
     book.reset(); cabin.hangUp(); cabin.door.rotation.y = 0; lit = true; open = false;
-    drawPairing();
-    if (!pairInfo) fetch('/api/pairing').then(r => r.json()).then(p => { pairInfo = p; if (state === 'pairing') drawPairing(); })
+    drawDuty(center, 'pairing');
+    if (!pairInfo) fetch('/api/pairing').then(r => r.json()).then(p => { pairInfo = p; if (state === 'pairing') drawDuty(center, 'pairing'); })
       .catch(() => notify('讀不到配對資料'));
   }
-  function drawPairing() {
-    if (!changed(JSON.stringify(['pair', pairInfo && pairInfo.code, S.online, S.ready, S.simulated]))) return;
-    const first = !center.childNodes.length;
-    center.textContent = '';
-    center.className = 'stage-screen' + (first ? '' : ' still');
-    const card = element('div', 'qr'), info = element('div', 'pair-info');
-    if (pairInfo) {
-      const qr = element('img');
-      qr.src = pairInfo.qr;
-      qr.alt = '手機配對 QR code';
-      card.append(qr);
-      if (!S.online.phone) card.append(element('i', 'scan'));
-    }
-    info.append(element('h2', '', S.ready && S.online.device ? '隊伍到齊' : S.online.phone ? '等待受困者準備' : '請受困者用手機掃描'));
-    if (pairInfo) info.append(element('p', 'small', '或在同一個 Wi-Fi 開啟 ' + pairInfo.url), element('p', 'code', pairInfo.code));
-    info.append(links([
-      { icon: 'phone', name: '手機', ok: S.online.phone, text: S.online.phone ? (S.ready ? '準備好了' : '選擇難度中') : '等待連線' },
-      { icon: 'console', name: '主控台', ok: true, text: '已就緒' },
-      { icon: 'board', name: '主控板', ok: S.online.device, text: S.online.device ? (S.simulated ? '已連線（模擬）' : '已連線') : '等待連線' }], 1));
-    const row = element('div', 'buttons');
-    button('開始自檢', () => link.send('start_check'), row).disabled = !(S.ready && S.online.device);
-    row.lastChild.classList.add('primary');
-    button('回首頁', () => link.send('end'), row);
-    info.append(row);
-    const pair = element('div', 'pair');
-    pair.append(card, info);
-    center.append(pair);
-  }
-  function check() { state = 'check'; clear(); drawCheck(); }
-  // 主控板在中間，六個項目以線路相連，通過一項亮一項
-  const SPOTS = { phone: [16, 18], light: [50, 9], oled: [84, 18], buzzer: [16, 82], board: [50, 50], dht: [84, 82] };
-  function drawCheck() {
-    if (!changed(JSON.stringify(S.checks))) return;
-    let box = center.querySelector('.circuit');
-    if (!box) {
-      center.textContent = '';
-      center.className = 'stage-screen';
-      box = element('div', 'circuit');
-      const wires = N.ui.svg('svg', { viewBox: '0 0 760 400', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-      Object.entries(SPOTS).forEach(([key, [x, y]]) => {
-        if (key !== 'board') N.ui.svg('path', { d: `M380 200H${x * 7.6}V${(y < 50 ? y + 13.5 : y) * 4}`, class: 'trace ' + key, pathLength: 1 }, wires);
-      });
-      box.append(wires);
-      Object.entries(SPOTS).forEach(([key, [x, y]]) => {
-        const n = element('div', 'check'), chip = element('span', 'chip');
-        n.dataset.key = key;
-        n.style.left = x + '%';
-        n.style.top = y + '%';
-        chip.append(icon(key));
-        n.append(chip, element('strong', '', CHECKS[key]), element('small'));
-        box.append(n);
-      });
-      center.append(element('h2', 'screen-title', '出發前檢查'), box, element('div', 'buttons'));
-    }
-    let failed = false;
-    Object.keys(CHECKS).forEach(key => {
-      const c = S.checks[key] || { status: 'wait', detail: '' }, n = box.querySelector(`[data-key=${key}]`), wire = box.querySelector('.trace.' + key);
-      failed = failed || c.status === 'fail';
-      n.className = 'check ' + c.status;
-      if (wire) wire.setAttribute('class', `trace ${key} ${c.status}`);
-      n.lastChild.textContent = { ok: '正常', fail: c.detail || '異常', run: '檢查中', ask: '有聽到嗶聲嗎？', wait: '等待' }[c.status];
-    });
-    const row = center.querySelector('.buttons');
-    row.textContent = '';
-    if (S.checks.buzzer && S.checks.buzzer.status === 'ask') {
-      button('有聽到，開始搜救', () => link.send('heard', { ok: true }), row).classList.add('primary');
-      button('沒聽到', () => link.send('heard', { ok: false }), row);
-    }
-    if (failed) button('重新檢查', () => link.send('start_check'), row).classList.add('primary');
-  }
+  function check() { state = 'check'; clear(); drawDuty(center, 'check'); }
 
   // ---------- 搜尋與解碼 ----------
   function search() {
@@ -368,7 +370,7 @@
     cabin.door.rotation.y = 0;
     searchHud();
   }
-  const scanText = () => lightOn ? '看到光了，停在這裡，等它亮滿 3 秒' : '轉動探照燈，尋找手電筒的光';
+  const scanText = () => lightOn ? '看到光，停住' : '';
   // 連續照到光的進度：圍著光點的圓環，後端判定滿 3 秒才算找到
   function spotting() {
     const on = lightOn && !!S && S.state === 'search' && state === 'search';
@@ -379,18 +381,15 @@
   function searchHud() {
     const scanning = S.state === 'search';
     if (!open) {
-      const chips = [['L', '開關燈', () => { lit = !lit; }]];
-      if (scanning) chips.unshift(['A', '左轉', null, 'a'], ['D', '右轉', null, 'd']);
-      else if (S.found) chips.push(['N', '筆記本', toggleBook]);
+      const chips = scanning ? [['A', '', null, 'a'], ['D', '轉動', null, 'd']] : S.found ? [['N', '記錄', toggleBook]] : [];
+      chips.push(['L', '燈', () => { lit = !lit; }]);
       // 正在按住方向鍵時不重畫，避免按鈕被換掉而收不到放開
-      if (!(scanning && (held.a || held.d))) say(scanning ? scanText() : S.found ? '發現求救燈號，打開筆記本記錄' : '看到光了，正在對準', chips);
+      if (!(scanning && (held.a || held.d))) say(scanning ? scanText() : S.found ? '' : '對準中', chips);
     } else if (S.hard) {
-      say('看閃光打點劃，再寫解讀', [
-        ['.', '點', () => symbol('.')], ['-', '劃', () => symbol('-')], ['空白', '下一字', () => book.nextRow()],
+      say('', [['.', '點', () => symbol('.')], ['-', '劃', () => symbol('-')], ['空白', '下一字', () => book.nextRow()],
         ['⌫', '擦掉', () => book.erase()], ['Enter', '送出', submit], ['Tab', '收起', toggleBook]]);
     } else {
-      say(S.state === 'decoding' ? '燈號抄完了，直接打字寫解讀' : '正在接收燈號，光圈是剛收到的字母', [
-        ['A–Z', '作答', () => {}], ['⌫', '擦掉', () => book.erase()], ['Enter', '送出', submit], ['Tab', '收起', toggleBook]]);
+      say(S.state === 'decoding' ? '寫下解讀' : '抄寫中', [['⌫', '擦掉', () => book.erase()], ['Enter', '送出', submit], ['Tab', '收起', toggleBook]]);
     }
   }
   function steer() {
@@ -409,9 +408,9 @@
   function symbol(s) { if (!grading) book.addSymbol(s); }
   function submit() {
     if (grading || book.busy) return;
-    if (book.answer.length < S.length) { notify('解讀還沒寫完，需要 ' + S.length + ' 個字母'); return; }
+    if (book.answer.length < S.length) { notify('還要 ' + (S.length - book.answer.length) + ' 個字母'); return; }
     grading = link.send('answer', { text: book.answer });
-    if (grading) say('批改中');
+    if (grading) say('');
   }
   function grade(ok) {
     grading = true;
@@ -421,24 +420,19 @@
   // ---------- 進屋打電話 ----------
   function walk() {
     state = 'walk'; clear(); open = false; t = 0; walkFrom = yaw * Math.PI / 180;
-    say('解讀正確，進屋呼叫支援');
   }
   function atPhone() {
     state = 'phone'; t = 0; hang = -1;
-    say('桌上是通往指揮中心的電話', [['E', '拿起話筒', pickUp]]);
+    say('', [['E', '接起', pickUp]]);
   }
-  function pickUp() { state = 'call'; t = 0; hang = -1; choosing = false; say(''); }
+  function pickUp() { state = 'call'; t = 0; hang = -1; choosing = false; rung = false; say(''); N.audio.tap(620, .35); }
   function choices() {
     choosing = true;
-    speak('這裡是指揮中心，請說明需要的支援。');
-    center.className = 'choices';
-    [['heli', '1', '直升機', S && S.fog ? '起霧，可能無法起飛' : '從空中吊掛，速度快'], ['team', '2', '地面搜救隊', '沿山路步行，不受起霧影響']].forEach(([unit, key, name, text]) => {
-      const b = button('', () => link.send('dispatch', { unit })), words = element('span', 'words');
-      words.append(element('strong', '', name), element('small', '', text));
-      b.className = 'unit' + (unit === 'heli' && S && S.fog ? ' fogged' : '');
-      b.append(icon(unit), words, element('kbd', '', key));
-    });
+    speak('指揮中心，需要哪一組支援？');
   }
+  const sendUnit = unit => { if (choosing && hang < 0) { N.audio.tap(300, .3); link.send('dispatch', { unit }); } };
+  props.dispatch.heli = props.spot('直升機', props.tokens.heli, [.3, .34], () => sendUnit('heli'), 'unit');
+  props.dispatch.team = props.spot('地面搜救隊', props.tokens.team, [.24, .34], () => sendUnit('team'), 'unit');
   function answerCall() {
     if (hang >= 0) return;
     hang = 0; say(''); choosing = false; center.textContent = '';
@@ -446,32 +440,39 @@
   }
   function rescue() {
     state = 'rescue'; t = 0; lit = true; clear(); cabin.hangUp();
-    chapter(S.unit === 'heli' ? '直升機出發' : '地面搜救隊出發', '舉起望遠鏡觀察');
+    chapter(S.unit === 'heli' ? '直升機出發' : '搜救隊出發');
   }
   function result() {
     state = 'result'; clear();
-    center.className = 'ending';
-    const level = hard => hard ? '困難' : '簡易';
-    center.append(N.ui.report(S.report || {}, [['搜救員難度', level(S.hard)], ['受困者難度', level(S.victim_hard)]]));
-    const row = element('div', 'buttons');
-    button('再搜救一次', () => link.send('new_mission', { hard: settings.hard, fog_threshold: settings.fog }), row).classList.add('primary');
-    button('回首頁', () => link.send('end'), row);
-    center.append(row);
+    const level = hard => hard ? '困難' : '簡易', page2 = N.ui.report(S.report || {}, [['搜救員', level(S.hard)], ['受困者', level(S.victim_hard)]]);
+    page2.classList.add('ledger');
+    const marks = element('div', 'marks-row');
+    button('再搜救一次', start, marks);
+    button('回首頁', () => link.send('end'), marks);
+    page2.append(marks);
+    center.append(page2);
+    N.audio.tap(110, .5, 3.5);
   }
+
+  // ---------- 停止 ----------
+  function halt() { N.audio.tap(140, .6); link.send('stop'); }
+  corner.onclick = () => { corner.blur(); halt(); };
 
   // ---------- 鍵盤 ----------
   addEventListener('keydown', e => {
     const code = e.code;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     N.audio.unlock();
-    if (code === 'Escape' && S && !['idle', 'pairing', 'paused', 'done'].includes(S.state)) { link.send('stop'); return; }
+    if (code === 'Escape' && S && !NO_STOP.includes(S.state)) { halt(); return; }
+    if (code === 'Escape' && page) { turnTo('', null); return; }
     if (wiping || (S && S.state === 'paused')) return;
     if (state === 'phone' && code === 'KeyE') pickUp();
     else if (state === 'call' && choosing && hang < 0) {
-      if (code === 'Digit1') link.send('dispatch', { unit: 'heli' });
-      else if (code === 'Digit2') link.send('dispatch', { unit: 'team' });
+      if (code === 'Digit1') sendUnit('heli');
+      else if (code === 'Digit2') sendUnit('team');
     }
     if (state !== 'search') return;
+    if (/^(Key[A-Z]|Period|Minus|Space|Backspace|Enter|Tab|Numpad.*)$/.test(code)) used();
     if (!open) {
       if (code === 'KeyA') { held.a = true; steer(); }
       else if (code === 'KeyD') { held.d = true; steer(); }
@@ -497,7 +498,7 @@
   addEventListener('blur', () => { held.a = held.d = false; steer(); });
 
   // ---------- 望遠鏡裡的救援 ----------
-  const gaze = new N.T.Vector3();
+  const gaze = new N.T.Vector3(), chartAt = new N.T.Vector3(-.88, 22.12, 11.92);
   function zoom(fov) {
     if (Math.abs(camera.fov - fov) < .02) return;
     camera.fov = fov;
@@ -513,26 +514,66 @@
     const both = ease((e - 2.5) / 3.5) * (air ? .5 : .55);
     gaze.set(victim.x, victim.y - (air ? 3.5 : 5.6), victim.z).lerp(r.focus, 1 - both);
     camera.lookAt(gaze.x + Math.sin(now / 1700) * .25, gaze.y + Math.sin(now / 1300) * .2, gaze.z);
-    zoom(64 - (air ? 40 : 52) * ease((e - .6) / 4));
+    zoom(64 - (air ? 47 : 55.5) * ease((e - .6) / 4));
     scope.style.opacity = ease((e - .3) / 1.4) * (finale > 0 ? 1 - ease((finale - 3.6) / .8) : 1);
     const sound = running() ? r.near * .45 : 0;
     if (air) N.audio.rotor(sound); else N.audio.steps(sound * .7);
     if (finale > N.FINALE - .3) wipe(result);
     else if (S.state === 'rescue') {
-      if (e > length + .1) { if (hint.textContent !== '等待受困者按下「收到」') say('等待受困者按下「收到」'); }
+      if (e > length + .1) { if (hint.textContent !== '等待回應') say('等待回應'); }
       else if (hint.textContent) say('');
     } else if (hint.textContent) say('');
   }
   const running = () => !(S && S.state === 'paused');
 
-  // 方位刻度：左右各 90 度，每度 6 像素
-  const strip = element('div', 'strip'), degrees = element('b');
-  for (let d = -90; d <= 90; d += 5) {
-    const mark = element('i', d % 15 ? '' : 'major', d % 15 ? '' : d === 0 ? '正前' : String(Math.abs(d)));
-    mark.style.left = d * 6 + 'px';
-    strip.append(mark);
+  const degrees = element('b');   // 給螢幕閱讀器的方位
+  compass.append(degrees);
+
+  // ---------- 右上角的溫濕度：數值變了才重寫 ----------
+  const weather = $('weather'), [warmth, damp] = weather.querySelectorAll('b');
+  let sky = '';
+  function showWeather(on) {
+    weather.classList.toggle('show', on);
+    if (!on) return;
+    const env = S.online && S.online.device === false ? null : S.env, limit = S.fog_threshold || settings.fog;
+    const next = [env && Math.round(env.temperature), env && Math.round(env.humidity), !!(env && S.fog), limit].join();
+    if (next === sky) return;
+    sky = next;
+    warmth.textContent = env ? Math.round(env.temperature) + '°' : '—';
+    damp.textContent = env ? Math.round(env.humidity) + '%' : '—';
+    weather.querySelector('small').textContent = env && S.fog ? '起霧' : '濕度';
+    weather.classList.toggle('fog', !!(env && S.fog));
+    const line = weather.querySelector('.damp').style;
+    line.setProperty('--damp', (env ? env.humidity : 0) + '%');
+    line.setProperty('--fog', limit + '%');
   }
-  compass.append(strip, degrees);
+
+  // ---------- 首頁鏡頭：站在塔下往上看 ----------
+  const foot = new N.T.Vector3(49, 0, -2), upward = new N.T.Vector3();
+  foot.y = world.height(foot.x, foot.z) + 2.7;
+  props.sign.rotation.y = 2.28;
+  const lens = N.sprite(rig, 0xfff2cc, 3);
+  lens.position.z = -.5;
+  const windows = N.sprite(scene, 0xffa648, 9);   // 遠看時窗戶透出的燈火
+  windows.position.set(5, 24, 8.5);
+  windows.material.opacity = .75;
+  function atFoot(now, rise) {
+    camera.position.set(foot.x - 12 * rise, foot.y + 36 * rise * rise, foot.z);
+    upward.set(foot.x - 34, camera.position.y + 13.2 - 14 * rise, foot.z + 18 + Math.sin(now / 5200) * .5 - 11 * rise);
+    camera.lookAt(upward);
+    // 視窗越窄，路標越往畫面中間靠，牌子才不會被切掉
+    const aside = 2.2 * Math.max(0, 1.78 - camera.aspect);
+    props.sign.position.set(foot.x - 2.1 - .468 * aside, foot.y - .1, foot.z + 3.55 - .884 * aside);
+    const sweep = -.75 + Math.sin(now / 5200) * .8;
+    rig.rotation.y = sweep;
+    lens.material.opacity = .25 + .75 * Math.max(0, Math.cos(sweep + 1.35)) ** 12;
+  }
+  // 目前該看哪個實物：日誌、路標，或一般場景
+  function focus() {
+    if (S && S.state === 'paused') return 'book';
+    if (!state || state === 'home') return page ? 'book' : 'sign';
+    return ['pairing', 'check', 'result'].includes(state) ? 'book' : '';
+  }
 
   // ---------- 每格更新 ----------
   let last = performance.now();
@@ -541,61 +582,90 @@
     last = now;
     if (running()) t += dt;
     world.updateLight(dt, lit);
-    scene.fog.density += ((S && S.fog ? (state === 'rescue' ? .0095 : .017) : .0055) - scene.fog.density) * Math.min(1, dt);
+    scene.fog.density += ((S && S.fog ? (state === 'rescue' ? .0065 : .0115) : .0042) - scene.fog.density) * Math.min(1, dt);
     yaw += (targetYaw - yaw) * Math.min(1, dt * 10);
     if (waiting.length && !grading) {
       waiting.splice(0).forEach(p => { if (p.symbol) book.addSymbol(p.symbol); else book.finishLetter(p.letter); });
     }
-    const note = book.update(dt, now, state === 'search' && open);
+    const seen = focus(), note = book.update(dt, now, state === 'search' && open && !seen);
 
-    const outside = ['', 'home', 'pairing', 'check', 'search'].includes(state);
-    flash.visible = lightOn && state === 'search';
-    rig.visible = outside;
+    const searching = state === 'search' && !seen;
+    flash.visible = lightOn && searching;
+    rig.visible = searching || seen === 'sign';
+    lens.visible = windows.visible = props.sign.visible = seen === 'sign';
+    if ((rig.parent === scene) !== (seen === 'sign')) {
+      if (seen === 'sign') { scene.add(rig); rig.position.set(0, 22.9, -2.9); }
+      else { camera.add(rig); rig.position.set(0, -1.12, -2.85); rig.rotation.set(0, 0, 0); }
+    }
+    props.bearing.visible = searching;
+    cabin.clear(seen === 'book');
+    props.book.visible = seen === 'book';
 
-    if (outside) {
-      const a = state === 'search' ? yaw * Math.PI / 180 : Math.sin(now / 5000) * .5;
+    if (seen === 'sign') atFoot(now, wiping && !page && wiping.t < .5 ? ease(wiping.t * 2) : 0);
+    else if (seen === 'book') props.lookAtBook(now);
+    else if (state === 'search') {
+      const a = yaw * Math.PI / 180;
       camera.position.set(0, 24, 0);
-      camera.lookAt(Math.sin(a) * 40, 19.5 - 2.5 * note.open, -Math.cos(a) * 40);
+      camera.lookAt(Math.sin(a) * 40, 16.6 - 1.5 * note.open, -Math.cos(a) * 40);
     } else if (state === 'walk') {
       const target = walkFrom < 0 ? -Math.PI : Math.PI, turn = ease(t / 1.5), a = walkFrom + (target - walkFrom) * turn;
-      const z = 1.5 * ease((t - 1.1) / 1.2) + (cabin.standZ - 1.5) * ease((t - 3.4) / 4.4);
-      const stepping = (t > 1.1 && t < 2.3) || (t > 3.6 && t < 7.5), down = ease((t - 5.4) / 2.4);
-      camera.position.set(0, 24 + (stepping ? Math.abs(Math.sin(t * 6.5)) * .07 - .03 : 0), z);
-      camera.lookAt(Math.sin(a) * 10 * (1 - down), (19.5 + 3.6 * turn) * (1 - down) + 22.75 * down,
-        (z - Math.cos(a) * 10) * (1 - down) + cabin.lookZ * down);
+      const stepOut = ease((t - 1.1) / 1.2), k = ease((t - 4) / 4.2), down = ease((t - 6.4) / 1.9);
+      const at = cabin.way.getPointAt(k), stepping = (t > 1.1 && t < 2.3) || (t > 4.2 && t < 7.9);
+      if (!k) at.z = 1.5 * stepOut;
+      camera.position.set(at.x, 24 + (stepping ? Math.abs(Math.sin(t * 5.6)) * .06 - .02 : 0), at.z);
+      // 開門後先看整間屋子，走近時視線落到電話上
+      camera.lookAt((at.x + Math.sin(a) * 10) * (1 - down), (16.6 + 6.6 * turn) * (1 - down) + 22.75 * down,
+        (at.z - Math.cos(a) * 10) * (1 - down) + cabin.lookZ * down);
       cabin.knob.rotation.z = -.7 * ease((t - 2.3) / .3) * (1 - ease((t - 3) / .3));
-      cabin.door.rotation.y = -1.9 * ease((t - 2.6));
-      if (t > 7.9) atPhone();
+      cabin.door.rotation.y = -1.75 * ease((t - 2.6));
+      if (t > 8.4) atPhone();
     } else if (state === 'phone' || state === 'call') {
       let up = 0;
       if (state === 'call') {
-        up = ease(t / 1.3);
-        if (hang >= 0) { if (running()) hang += dt; up = 1 - ease((hang - 1.8) / 1.2); }
+        up = Math.min(1, t / 1.6);
+        if (hang >= 0) { if (running()) hang += dt; up = 1 - Math.max(0, Math.min(1, (hang - 1.7) / 1.4)); }
       }
       camera.position.set(0, 24, cabin.standZ);
-      camera.lookAt(0, 22.75 + .85 * up, cabin.lookZ);
-      cabin.lift(camera, up);
+      const look = ease((up - .15) / .85);
+      lean += ((choosing || (hang >= 0 && hang < 1.6) ? 1 : 0) - lean) * Math.min(1, dt * 3);
+      camera.position.lerp(gaze.set(-.86, 23.2, 10.98), lean);
+      // 選支援時俯身看桌上的地圖，其他時候抬頭看窗外
+      gaze.set(0, 22.75 + .95 * look, cabin.lookZ).lerp(chartAt, lean);
+      camera.lookAt(gaze);
+      camera.rotateZ(-.035 * look);
+      cabin.lift(camera, up, dt, now);
       if (state === 'call' && hang < 0) {
         if (t > 1.3 && t < 2.6) speak('嘟……　嘟……');
         else if (t >= 2.6 && !choosing) choices();
       }
+      if (hang > 3 && !rung) { rung = true; N.audio.tap(420, .45); }
       if (hang > 3.3) wipe(rescue);
     } else {
       camera.position.set(0, 24, 0);
       if (state === 'rescue') watch(dt, now);
-      else camera.lookAt(victim.x + Math.sin(now / 3000) * 6, victim.y + 10, victim.z);
     }
-    if (state !== 'rescue') {
+    if (state !== 'rescue' || seen) {
       rescuers.hide();
       N.audio.rotor(0);
       zoom(64);
       scope.style.opacity = 0;
     }
-    veil.classList.toggle('show', state === 'result' || center.classList.contains('stage-screen') || center.classList.contains('reading'));
-    if (now > quietAt) hud.classList.add('quiet');
-    compass.classList.toggle('show', state === 'search' && !open && !!S && S.state !== 'paused');
+    if (state !== 'call') lean = 0;
+    if (now > idleAt) wake();
+    hud.classList.toggle('away', !!seen);
+    subtitle.style.visibility = seen ? 'hidden' : '';
+
+    // 實物的狀態與可按的位置
+    const settled = !wiping, can = !!S && !NO_STOP.includes(S.state) && state !== 'result' && settled;
+    showWeather(!!S && !seen && (state === 'search' || GROUP[state] === 'indoor'));
+    signs.forEach(b => { b.spot.on = settled && seen === 'sign' && !!S; b.material.emissiveIntensity = .55 * b.spot.hover; b.mesh.position.x = -.34 + .06 * b.spot.hover; });
+    Object.values(props.dispatch).forEach(d => { d.on = choosing && hang < 0 && lean > .6 && !seen; });
+    props.updateTokens(S && S.bearing, hang >= 0 ? S && S.unit : null, S && S.fog, dt, now);
+    camera.updateMatrixWorld();
+    props.updateSpots(dt);
+    corner.hidden = !can;
+    document.querySelectorAll('.ledger').forEach(props.pinBook);
     if (state === 'search') {
-      strip.style.transform = `translateX(${(-yaw * 6).toFixed(1)}px)`;
       degrees.textContent = Math.abs(yaw) < .5 ? '0°' : (yaw < 0 ? '左 ' : '右 ') + Math.abs(yaw).toFixed(0) + '°';
       if (lightOn) {
         const at = flash.position.clone().project(camera);
@@ -608,23 +678,41 @@
 
     if (wiping) {
       const before = wiping.t;
-      wiping.t += dt * 1.6;
+      wiping.t += dt * (seen === 'sign' && !page ? 1 : 1.7);
       if (before < .5 && wiping.t >= .5) wiping.change();
-      const radius = Math.abs(wiping.t - .5) * 2 * Math.hypot(innerWidth, innerHeight) / 2;
-      iris.style.display = 'block';
-      iris.style.background = `radial-gradient(circle at 50% 50%, transparent ${radius}px, #000 ${radius + 2}px)`;
-      if (wiping.t >= 1) { wiping = null; iris.style.display = 'none'; sync(); }
+      iris.style.opacity = ease(1.25 - Math.abs(wiping.t - .5) * 2.5);
+      if (wiping.t >= 1) {
+        const { next } = wiping;
+        wiping = null; iris.style.opacity = 0;
+        sync();
+        if (next && !wiping && state === 'home') next();
+      }
     }
 
-    if (GROUP[state] === 'indoor') renderer.shadowMap.needsUpdate = true;
+    if (GROUP[state] === 'indoor' || seen === 'book') {
+      renderer.shadowMap.needsUpdate = true;
+      cabin.fire.intensity = .7 + .12 * Math.sin(now / 130) + .08 * Math.sin(now / 47);
+    }
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }
 
-  let connected = true;
   say('');
+  // 示範用的天氣，例：?scene=search&damp=90
+  const wet = Number(new URLSearchParams(location.search).get('damp')), air = wet ? { env: { temperature: 22, humidity: wet }, fog: wet >= settings.fog } : {};
   if (jump === 'walk') walk();
-  else if (jump === 'phone') atPhone();
+  else if (jump === 'phone') { S = { state: 'dispatch', online: {}, checks: {}, ...air }; atPhone(); }
+  else if (jump === 'search') { S = { state: 'search', online: {}, checks: {}, spot_seconds: 3, bearing: null, ...air }; search(); }
+  else if (jump === 'notes') { S = { state: 'decoding', found: true, hard: true, length: 4, online: {}, checks: {}, spot_seconds: 3, bearing: 20, ...air }; book.reset(4); search(); toggleBook(); }
+  else if (['home', 'pairing', 'check', 'result', 'paused', 'settings', 'records'].includes(jump)) {   // 只看畫面，資料是示範用
+    const ok = { status: 'ok', detail: '' };
+    S = {
+      state: { home: 'idle', settings: 'idle', records: 'idle', result: 'done' }[jump] || jump, online: { phone: true, device: jump !== 'paused' }, ready: true, reason: 'lost_device',
+      checks: { phone: ok, board: ok, oled: ok, dht: { status: 'fail', detail: '讀不到' }, light: { status: 'run' } }, env: { temperature: 24, humidity: 63 }, bearing: 26, unit: 'heli',
+      report: { word: 'SOS', seconds: 96, wrong: 1, unit: 'heli', bearing: 26, simulated: true, phases: { search: 22, receiving: 18, decoding: 15, dispatch: 20, rescue: 16 } }
+    };
+    ({ home, pairing, check, result, paused() { search(); showOverlay(); }, settings() { home(); openSettings(); }, records() { home(); records(); } })[jump]();
+  }
   else if (jump === 'rescue') {     // 例：?scene=rescue&unit=team&t=9
     const q = new URLSearchParams(location.search);
     S = { state: 'rescue', unit: q.get('unit') || 'heli', online: {} };
@@ -644,7 +732,7 @@
         showOverlay();
         if (code === 4000) {
           overlay.textContent = '';
-          overlay.append(element('h2', '', '主控台已在另一個分頁開啟'));
+          overlay.append(element('p', '', '主控台已在另一個分頁開啟'));
           return false;
         }
       }

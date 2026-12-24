@@ -12,13 +12,14 @@
 <div id="stage"></div>
 <div id="tint"></div>
 <div id="scope"></div>
-<div id="veil"></div>
-<div id="compass" aria-hidden="true"></div>
+<div id="compass" role="status"></div>
 <svg id="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50"/><circle cx="60" cy="60" r="50" pathLength="1"/></svg>
 <div id="center"></div>
 <div id="subtitle" aria-live="polite"></div>
 <div id="hud"><span id="hint" aria-live="polite"></span><span id="keys"></span></div>
-<div id="corner"></div>
+<div id="weather" role="group" aria-label="溫濕度"><b></b><span class="damp"><b></b><small></small><i aria-hidden="true"></i></span></div>
+<button id="corner" hidden aria-label="停止" title="停止（Esc）"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9 9h6v6H9z"/></svg></button>
+<div id="spots"></div>
 <div id="toast" role="status"></div>
 <div id="iris"></div>
 <div id="overlay" role="dialog"></div>
@@ -28,9 +29,12 @@
 <script src="js/audio.js"></script>
 <script src="js/world.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/paper.js"></script>
 <script src="js/rescue.js"></script>
 <script src="js/notebook.js"></script>
+<script src="js/tower.js"></script>
 <script src="js/cabin.js"></script>
+<script src="js/props.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

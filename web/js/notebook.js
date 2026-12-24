@@ -1,6 +1,6 @@
 // 筆記本、摩斯表、鉛筆：所有筆畫都排進佇列，逐格連續移動
 (function (N) {
-  const { T, V, canvas, texture, cyl } = N;
+  const { T, V, canvas, texture } = N;
 
   N.MORSE = {
     A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.', G: '--.', H: '....', I: '..', J: '.---', K: '-.-', L: '.-..', M: '--',
@@ -15,7 +15,7 @@
     S: '41,30,10,01,02,13,33,44,45,36,16,05', T: '00,40|20,26', U: '00,05,16,36,45,40', V: '00,26,40', W: '00,16,23,36,40',
     X: '00,46|40,06', Y: '00,23,40|23,26', Z: '00,40,06,46', '?': '01,10,30,41,42,23,24|26,26'
   };
-  const REST = [610, 430], GRAPHITE = '#343a48', RED = '#c0271a', MAX_ROWS = 6, MAX_SYMBOLS = 5;
+  const REST = [489, 476], GRAPHITE = '#343a48', RED = '#c0271a', MAX_ROWS = 6, MAX_SYMBOLS = 5;
   const ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 
   N.createNotebook = function (camera) {
@@ -31,77 +31,136 @@
       return m;
     }
 
-    const cover = canvas(4, 4);
-    cover.getContext('2d').fillStyle = '#6e2a22';
-    cover.getContext('2d').fillRect(0, 0, 4, 4);
-    sheet(1.2, 1.2, texture(cover), 10, kit).position.x = .34;
+    const PAD = .34, R = 2;            // 本子的中心；貼圖是 512 座標的幾倍
+    const { stock, lead, table, random, SERIF } = N.paper;
 
-    // 紙面 = 底圖 + 鉛筆層（可擦）
-    const paper = canvas(512, 512), pctx = paper.getContext('2d'), paperTex = texture(paper);
-    const ink = canvas(512, 512), ictx = ink.getContext('2d');
-    sheet(1.1, 1.1, paperTex, 11, kit).position.x = .34;
+    // 本子投在暗處的影子
+    const dark = canvas(256, 256), dg = dark.getContext('2d');
+    dg.shadowColor = '#000'; dg.shadowBlur = 30; dg.shadowOffsetX = 512;
+    dg.fillRect(40 - 512, 40, 176, 176);
+    const shadow = sheet(1.78, 1.78, texture(dark), 8, kit);
+    shadow.position.set(PAD + .02, -.05, 0);
+    shadow.material.opacity = .6;
+
+    // 封底：磨舊的油布硬板
+    const cover = canvas(512, 524), cg = cover.getContext('2d');
+    {
+      const rnd = random(23);
+      cg.beginPath(); cg.moveTo(14, 0); cg.lineTo(498, 0); cg.quadraticCurveTo(512, 0, 512, 14); cg.lineTo(512, 508); cg.quadraticCurveTo(511, 523, 496, 524);
+      cg.lineTo(16, 524); cg.quadraticCurveTo(1, 523, 0, 508); cg.lineTo(0, 14); cg.quadraticCurveTo(0, 0, 14, 0); cg.clip();
+      cg.fillStyle = '#39382b'; cg.fillRect(0, 0, 512, 524);
+      for (let i = 0; i < 5200; i++) { cg.fillStyle = `rgba(${rnd() > .5 ? '196,186,146' : '0,0,0'},${rnd() * .1})`; cg.fillRect(rnd() * 512, rnd() * 524, 1 + rnd() * 2, 1 + rnd() * 2); }
+      for (let i = 0; i < 150; i++) {       // 邊角磨出底下的紙板
+        const k = rnd(), d = rnd() * rnd() * 9, side = i % 4;
+        cg.fillStyle = `rgba(150,124,82,${.15 + rnd() * .4})`;
+        cg.fillRect(side < 2 ? k * 512 : side === 2 ? d : 510 - d, side > 1 ? k * 524 : side ? 522 - d : d, side < 2 ? 4 + rnd() * 16 : 2, side < 2 ? 2 : 4 + rnd() * 16);
+      }
+    }
+    sheet(1.2, 1.228, texture(cover), 10, kit).position.set(PAD, -.004, 0);
+
+    // 底下還沒用到的紙
+    const spare = canvas(512, 512);
+    stock(spare.getContext('2d'), 512, 512, { base: '#cdbf9d', seed: 31 });
+    const spareTex = texture(spare);
+    [[.011, -.016, -.006], [.005, -.008, .003]].forEach(([x, y, turn]) => {
+      const m = sheet(1.1, 1.1, spareTex, 11, kit);
+      m.position.set(PAD + x, y, 0);
+      m.rotation.z = turn;
+    });
+
+    // 紙面 = 印刷的底 + 鉛筆層（可擦）
+    const paper = canvas(512 * R, 512 * R), pctx = paper.getContext('2d'), paperTex = texture(paper);
+    const ink = canvas(512 * R, 512 * R), ictx = ink.getContext('2d');
+    const form = canvas(512 * R, 512 * R), fg = form.getContext('2d');
+    ictx.scale(R, R);
+    const PENS = { graphite: lead(ictx, GRAPHITE), red: lead(ictx, RED, 9) };
+    sheet(1.1, 1.1, paperTex, 12, kit).position.x = PAD;
     let dirty = true;
 
+    // 印好的格式：左邊欄放編號，上面抄燈號，下面寫答案
+    function print() {
+      stock(fg, 512 * R, 512 * R, { seed: 11 });
+      fg.save();
+      fg.scale(R, R);
+      const line = (x0, y0, x1, y1, color, width) => { fg.strokeStyle = color; fg.lineWidth = width; fg.beginPath(); fg.moveTo(x0, y0); fg.lineTo(x1, y1); fg.stroke(); };
+      for (let i = 0; i < 17; i++) {        // 線圈孔
+        fg.fillStyle = '#1c1a13';
+        fg.beginPath(); fg.ellipse(32 + i * 28, 16, 4.6, 5.4, 0, 0, 7); fg.fill();
+        line(27.5 + i * 28, 21, 36.5 + i * 28, 21, 'rgba(255,250,230,.5)', 1);
+      }
+      for (let i = 0; i < MAX_ROWS; i++) line(14, 116 + i * 46, 498, 116 + i * 46, 'rgba(84,104,116,.42)', 1.1);
+      line(60, 44, 60, 498, 'rgba(158,58,40,.45)', 1.3);
+      line(14, 366, 498, 366, 'rgba(60,46,26,.6)', 1.6);
+      line(14, 370, 498, 370, 'rgba(60,46,26,.4)', .8);
+      fg.fillStyle = 'rgba(50,36,18,.95)';
+      fg.textAlign = 'center';
+      fg.font = '600 19px ' + SERIF;
+      fg.fillText('燈號', 37, 62);
+      fg.fillText('解讀', 37, 394);
+      fg.font = '600 15px ' + SERIF;
+      for (let i = 0; i < MAX_ROWS; i++) fg.fillText(i + 1, 37, 106 + i * 46);
+      for (let i = 0; i < wordLength; i++) line(70 + i * 65, 470, 118 + i * 65, 470, 'rgba(60,46,26,.75)', 1.8);
+      fg.restore();
+      dirty = true;
+    }
     function compose() {
-      pctx.fillStyle = '#f6f1e2';
-      pctx.fillRect(0, 0, 512, 512);
-      pctx.strokeStyle = '#a9bcd8';
-      pctx.lineWidth = 2;
-      for (let i = 0; i < MAX_ROWS; i++) {
-        pctx.beginPath(); pctx.moveTo(20, 116 + i * 46); pctx.lineTo(492, 116 + i * 46); pctx.stroke();
-      }
-      pctx.fillStyle = '#333';
-      pctx.font = '28px "DFKai-SB", serif';
-      pctx.fillText('收到的燈號', 40, 56);
-      pctx.fillText('解讀', 40, 390);
-      for (let i = 0; i < wordLength; i++) {
-        pctx.beginPath(); pctx.moveTo(68 + i * 65, 466); pctx.lineTo(118 + i * 65, 466); pctx.stroke();
-      }
+      pctx.clearRect(0, 0, 512 * R, 512 * R);
+      pctx.drawImage(form, 0, 0);
       pctx.drawImage(ink, 0, 0);
       paperTex.needsUpdate = true;
     }
 
-    const chart = canvas(560, 620), cctx = chart.getContext('2d'), chartTex = texture(chart);
-    sheet(.8, .886, chartTex, 12, kit).position.set(-.66, -.02, 0);
+    // 上緣的雙線圈
+    const wire = canvas(1024, 158), wg = wire.getContext('2d');
+    for (let i = 0; i < 17; i++) for (const s of [-1, 1]) {
+      const x = (32 + i * 28) * 2 + s * 5;
+      [['rgba(0,0,0,.45)', 9, 3], ['#4c4d4a', 6.5, 0], ['#a9a89f', 3, -1], ['#e9e4d2', 1.1, -1.6]].forEach(([color, width, shift]) => {
+        wg.strokeStyle = color; wg.lineWidth = width; wg.lineCap = 'round';
+        wg.beginPath(); wg.moveTo(x + shift, 121); wg.bezierCurveTo(x + shift - 7, 80, x + shift - 5, 26, x + shift + 5, 24); wg.stroke();
+      });
+    }
+    sheet(1.1, .17, texture(wire), 14, kit).position.set(PAD, .56, 0);
+
+    // 壓在本子底下的電碼卡
+    const chart = canvas(1120, 1240), cctx = chart.getContext('2d'), chartTex = texture(chart);
+    const under = sheet(1.4, 1.54, shadow.material.map, 8, kit);
+    under.position.set(-.67, -.02, 0);
+    under.material.opacity = .5;
+    const card = sheet(.94, 1.04, chartTex, 9, kit);
+    card.position.set(-.68, .01, 0);
+    card.rotation.z = under.rotation.z = .028;
     let halo = null;
 
-    function drawChart(now) {
-      cctx.fillStyle = '#e8d8ae';
-      cctx.fillRect(0, 0, 560, 620);
-      cctx.fillStyle = '#4a3514';
+    function drawChart() {
+      stock(cctx, 1120, 1240, { base: '#d3bf92', seed: 47, wear: 2.5, folds: [[false, .52]] });
+      cctx.strokeStyle = cctx.fillStyle = '#33291b';
+      cctx.lineWidth = 4; cctx.strokeRect(48, 48, 966, 1144);
+      cctx.lineWidth = 1.5; cctx.strokeRect(58, 58, 946, 1124);
       cctx.textAlign = 'center';
-      cctx.font = '36px "DFKai-SB", serif';
-      cctx.fillText('摩斯密碼表', 280, 50);
-      cctx.textAlign = 'left';
-      Object.keys(N.MORSE).forEach((letter, i) => {
-        const x = i < 13 ? 40 : 310, y = 100 + (i % 13) * 41;
-        if (letter === halo) {
-          const g = cctx.createRadialGradient(x + 100, y - 10, 4, x + 100, y - 10, 112);
-          const a = .42 + Math.sin(now / 420) * .08;
-          g.addColorStop(0, `rgba(255,186,40,${a})`);
-          g.addColorStop(1, 'rgba(255,186,40,0)');
-          cctx.save();
-          cctx.translate(x + 100, y - 10);
-          cctx.scale(1, .24);
-          cctx.translate(-x - 100, -y + 10);
-          cctx.fillStyle = g;
-          cctx.beginPath(); cctx.arc(x + 100, y - 10, 112, 0, 7); cctx.fill();
-          cctx.restore();
-        }
-        cctx.fillStyle = '#4a3514';
-        cctx.font = '600 28px Consolas, monospace';
-        cctx.fillText(letter + '  ' + N.MORSE[letter].replace(/\./g, '•').replace(/-/g, '—'), x, y);
-      });
+      cctx.font = '600 50px ' + SERIF;
+      cctx.fillText('摩 斯 電 碼', 531, 128);
+      cctx.fillRect(58, 158, 946, 2);
+      table(cctx, 82, 168, 898, 1004, { mark: halo });
       chartTex.needsUpdate = true;
     }
 
     // 印章
     const seal = canvas(256, 256), s = seal.getContext('2d');
     s.strokeStyle = s.fillStyle = RED;
-    s.lineWidth = 12; s.beginPath(); s.arc(128, 128, 108, 0, 7); s.stroke();
-    s.lineWidth = 4; s.beginPath(); s.arc(128, 128, 90, 0, 7); s.stroke();
-    s.font = '700 66px "DFKai-SB", serif'; s.textAlign = 'center'; s.fillText('正確', 128, 152);
-    const stamp = sheet(.42, .42, texture(seal), 18, kit);
+    const sealTex = texture(seal);
+    function engrave() {
+      const rnd = random(3);
+      s.globalCompositeOperation = 'source-over';
+      s.clearRect(0, 0, 256, 256);
+      s.lineWidth = 9; s.beginPath(); s.arc(128, 128, 108, 0, 7); s.stroke();
+      s.lineWidth = 3; s.beginPath(); s.arc(128, 128, 94, 0, 7); s.stroke();
+      s.font = '600 66px ' + SERIF; s.textAlign = 'center'; s.fillText('正確', 128, 152);
+      s.globalCompositeOperation = 'destination-out';     // 印泥沒沾滿的地方
+      for (let i = 0; i < 900; i++) { s.globalAlpha = rnd() * .7; s.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 3, 1 + rnd() * 2); }
+      s.globalAlpha = 1;
+      sealTex.needsUpdate = true;
+    }
+    const stamp = sheet(.36, .36, sealTex, 18, kit);
     stamp.visible = false;
 
     // 鉛筆：原點是筆尖接觸點；翻轉時以筆身中點旋轉
@@ -110,12 +169,30 @@
     body.position.y = LENGTH / 2;
     pencil.add(body);
     kit.add(pencil);
-    [[.004, .006, .03, .015, 0x3a3f47], [.026, .006, .08, .07, 0xd9b074], [.026, .026, .42, .32, 0xe2a31b],
-      [.028, .028, .06, .56, 0xbfc5cc], [.025, .025, .07, .625, 0xe58f8f]].forEach(([bottomR, , h, y, color], i) => {
-      const lower = [.004, .006, .026, .028, .025][i], upper = [.006, .026, .026, .028, .025][i];
-      const m = cyl(body, upper, lower, h, new T.MeshBasicMaterial({ color, transparent: true }), 0, y - LENGTH / 2, 0);
+    // 六角木桿：每一面亮度不同，舊漆、銅箍和用過的橡皮擦
+    const facets = (color, bands, lines) => {
+      const c = canvas(96, 64), g = c.getContext('2d');
+      g.fillStyle = color; g.fillRect(0, 0, 96, 64);
+      bands.forEach((v, i) => { g.fillStyle = v > 0 ? `rgba(255,240,205,${v})` : `rgba(12,6,0,${-v})`; g.fillRect(i * 96 / bands.length, 0, 96 / bands.length + 1, 64); });
+      (lines || []).forEach(([y, h, tone]) => { g.fillStyle = tone; g.fillRect(0, y, 96, h); });
+      return new T.MeshBasicMaterial({ map: texture(c), transparent: true, fog: false });
+    };
+    const SIX = [-.42, -.1, .2, .04, -.28, -.5], ROUND = [-.5, -.34, -.12, .12, .34, .16, -.02, -.16, -.3, -.42, -.5, -.55];
+    [[.002, .007, .035, .0175, '#33363b', ROUND, 12], [.007, .023, .075, .0725, '#b98f5a', ROUND, 12],
+      [.0235, .0235, .43, .325, '#a5691f', SIX, 6, [[2, 2, 'rgba(240,214,150,.6)'], [58, 1, 'rgba(60,30,6,.5)']]],
+      [.0245, .0245, .06, .57, '#a98d58', ROUND, 24, [[12, 5, 'rgba(50,34,10,.55)'], [26, 5, 'rgba(50,34,10,.55)'], [40, 5, 'rgba(50,34,10,.55)']]],
+      [.021, .018, .045, .6225, '#a4665c', ROUND, 24]].forEach(([bottom, top, h, y, color, bands, sides, lines]) => {
+      const m = new T.Mesh(new T.CylinderGeometry(top, bottom, h, sides), facets(color, bands, lines));
+      m.position.y = y - LENGTH / 2;
       m.renderOrder = 20;
+      body.add(m);
     });
+    // 鉛筆落在紙上的影子
+    const smear = canvas(32, 256), mg = smear.getContext('2d');
+    for (let i = 0; i < 16; i++) { mg.fillStyle = 'rgba(20,10,0,.09)'; mg.fillRect(i, i * 1.5, 32 - 2 * i, 256 - i * 4); }
+    const cast = sheet(.075, .6, texture(smear), 16, kit);
+    cast.geometry.translate(0, .3, 0);
+    cast.rotation.z = -.78;
     pencil.rotation.set(.35, 0, -.6);
 
     let jobs = [], pen = REST.slice(), end = REST.slice(), flip = 0;
@@ -131,20 +208,46 @@
       move(points[0]);
       for (let i = 1; i < points.length; i++) {
         const d = Math.hypot(points[i][0] - end[0], points[i][1] - end[1]);
-        jobs.push({ type, color, width, a: end.slice(), b: points[i], dur: Math.max(.022, d / speed), t: 0 });
+        jobs.push({ type, color, width, a: end.slice(), b: points[i], dur: Math.max(.005, d / speed), t: 0 });
         end = points[i].slice();
       }
     }
+    // 轉折平緩的地方走弧線，銳角保留，寫出來才像手寫而不是折線
+    function curve(points) {
+      const out = [points[0]], dir = (a, b) => [b[0] - a[0], b[1] - a[1]], len = v => Math.hypot(v[0], v[1]) || 1;
+      const tangent = i => {
+        const a = points[i - 1], b = points[i], c = points[i + 1];
+        if (!a || !c) return null;
+        const u = dir(a, b), v = dir(b, c), lu = len(u), lv = len(v);
+        if ((u[0] * v[0] + u[1] * v[1]) / (lu * lv) < .45) return null;
+        const m = [u[0] / lu + v[0] / lv, u[1] / lu + v[1] / lv], k = len(m);
+        return [m[0] / k, m[1] / k];
+      };
+      for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i], b = points[i + 1], d = dir(a, b), l = len(d), ta = tangent(i), tb = tangent(i + 1);
+        if (!ta && !tb) { out.push(b); continue; }
+        const u = ta || [d[0] / l, d[1] / l], v = tb || [d[0] / l, d[1] / l];
+        for (let k = 1; k <= 5; k++) {
+          const f = k / 5, g = f * f, h = g * f, p = [0, 1].map(n => a[n] * (2 * h - 3 * g + 1) + u[n] * l * (h - 2 * g + f) + b[n] * (3 * g - 2 * h) + v[n] * l * (h - g));
+          out.push(p);
+        }
+      }
+      return out;
+    }
     function writeLetter(ch, x, y, scale) {
-      FONT[ch].split('|').forEach(stroke =>
-        path(stroke.split(',').map(p => [x + p[0] * scale, y + p[1] * scale]), 'ink', GRAPHITE, scale > 7 ? 7 : 5, scale * 36));
+      const shaky = {}, at = p => {
+        const [dx, dy] = shaky[p] = shaky[p] || [(Math.random() - .5) * .34, (Math.random() - .5) * .34];
+        return [x + (Number(p[0]) + dx + (6 - p[1]) * .1 - .3) * scale, y + (Number(p[1]) + dy) * scale];
+      };
+      FONT[ch].split('|').forEach(stroke => path(curve(stroke.split(',').map(at)), 'ink', 'graphite', scale > 7 ? 5.4 : 3.6, scale * 36));
     }
     const call = fn => jobs.push({ type: 'call', fn, dur: 0, t: 0 });
 
     function addSymbol(symbol) {
       if (row >= MAX_ROWS || col >= MAX_SYMBOLS) return false;
       const y = 100 + row * 46, width = symbol === '.' ? 5 : 34;
-      path([[symbolX, y], [symbolX + width, y]], 'ink', GRAPHITE, 11, 190);
+      const slope = (Math.random() - .5) * 4;
+      path([[symbolX, y - slope / 2], [symbolX + width, y + slope / 2]], 'ink', 'graphite', symbol === '.' ? 9 : 7, 190);
       entries.push({ kind: 'symbol', row, col, x: symbolX, box: [symbolX - 6, y - 10, width + 12, 20] });
       symbolX += width + 20;
       col++;
@@ -166,8 +269,8 @@
     // 簡易模式：後端從光訊號認出一個字母後，寫在該列右側並亮起對照表
     function finishLetter(ch) {
       const y = 100 + row * 46;
-      call(() => { halo = ch; });
-      writeLetter(ch, 420, y - 20, 6);
+      call(() => { halo = ch; drawChart(); });
+      writeLetter(ch, 422, y - 19, 5);
       entries.push({ kind: 'note', box: [412, y - 26, 44, 50] });
       move(REST);
       row = Math.min(row + 1, MAX_ROWS - 1); col = 0; symbolX = 70;
@@ -199,8 +302,8 @@
       pen = REST.slice(); end = REST.slice();
       stamp.visible = false;
       ictx.clearRect(0, 0, 512, 512);
-      dirty = true;
-      drawChart(0);
+      print();
+      drawChart();
     }
 
     // ok：紅筆圈＋印章；否則打叉＋晃動＋揉紙
@@ -212,29 +315,29 @@
           const a = -2.6 + i / 40 * 6.6;
           circle.push([cx + Math.cos(a) * rx, 431 + Math.sin(a) * 52]);
         }
-        path(circle, 'ink', RED, 7, 900);
+        path(circle, 'ink', 'red', 4.5, 900);
       } else {
         const right = 60 + wordLength * 65;
-        path([[72, 395], [right, 466]], 'ink', RED, 13, 700);
-        path([[right, 395], [72, 466]], 'ink', RED, 13, 700);
+        path([[72, 395], [right, 466]], 'ink', 'red', 7, 700);
+        path([[right, 395], [72, 466]], 'ink', 'red', 7, 700);
       }
       move(REST);
       call(() => { judge = { ok, t: 0, done }; });
     }
 
     function crumple() {
-      const snapshot = canvas(512, 512);
+      const snapshot = canvas(1024, 1024);
       snapshot.getContext('2d').drawImage(paper, 0, 0);
-      const geo = new T.PlaneGeometry(1.1, 1.1, 18, 18);
+      const geo = new T.PlaneGeometry(1.1, 1.1, 22, 22);
       const mesh = new T.Mesh(geo, new T.MeshStandardMaterial({
-        map: texture(snapshot), emissive: 0x444444, roughness: 1, flatShading: true, side: T.DoubleSide, transparent: true, depthTest: false
+        map: texture(snapshot), emissive: 0x8d8168, emissiveMap: texture(snapshot), roughness: 1, flatShading: true, side: T.DoubleSide, transparent: true
       }));
       mesh.renderOrder = 17;
       mesh.position.set(.34, 0, .03);
       kit.add(mesh);
       const from = geo.attributes.position.array.slice(), to = [];
       for (let i = 0; i < geo.attributes.position.count; i++) {
-        const u = from[i * 3] * 4.5, v = from[i * 3 + 1] * 3, r = .11 + Math.random() * .035;
+        const u = from[i * 3] * 4.5, v = from[i * 3 + 1] * 3, r = .115 + .022 * Math.sin(u * 3.1 + v * 2.3) + .012 * Math.sin(v * 7.7 - u * 5.3) + Math.random() * .008;
         to.push(Math.sin(u) * Math.cos(v) * r, Math.sin(v) * r, Math.cos(u) * Math.cos(v) * r);
       }
       balls.push({ mesh, t: 0, from, to });
@@ -265,9 +368,9 @@
           if (j.type !== 'move') {
             ictx.save();
             ictx.lineCap = 'round';
-            ictx.lineWidth = j.width;
+            ictx.lineWidth = j.type === 'erase' ? j.width : j.width * (.92 + .16 * Math.sin((x + y) * .19));
             if (j.type === 'erase') ictx.globalCompositeOperation = 'destination-out';
-            else ictx.strokeStyle = j.color;
+            else ictx.strokeStyle = PENS[j.color];
             ictx.beginPath(); ictx.moveTo(pen[0], pen[1]); ictx.lineTo(x, y); ictx.stroke();
             ictx.restore();
             dirty = true;
@@ -280,11 +383,19 @@
       if (dirty) { compose(); dirty = false; }
 
       const head = jobs[0];
-      let lift = drawing ? 0 : .04;
+      // 沒在寫的時候，鉛筆沿著紙的右緣平放
+      const lying = flip ? 0 : ease(1 - Math.hypot(pen[0] - REST[0], pen[1] - REST[1]) / 110);
+      let lift = drawing ? 0 : .04 * (1 - lying);
       if (head && head.type === 'move') lift = .03 + .05 * Math.sin(Math.PI * head.t / head.dur);
       if (head && head.type === 'flip') lift = .05 + .14 * Math.sin(Math.PI * head.t / head.dur);
       pencil.position.copy(world(pen[0], pen[1], lift));
       body.rotation.z = flip;
+      cast.position.copy(pencil.position).setZ(.004);
+      pencil.rotation.x = .35 - .33 * lying;
+      pencil.rotation.z = -.6 + .6 * lying;
+      cast.rotation.z = -.78 + .7 * lying;
+      cast.position.x += .02 + lift * .6; cast.position.y -= lift * .5;
+      cast.material.opacity = Math.max(.15, .85 - lift * 6) * (flip ? .4 : 1);
 
       let shake = 0, tint = null;
       if (judge) {
@@ -310,11 +421,10 @@
 
       kit.visible = e > .02 || balls.length > 0;
       // 窄視窗時縮小，避免左右被切掉；底部要留空間給提示列
-      const fit = Math.min(1, camera.aspect / 1.3) * .9;
+      const fit = Math.min(1, camera.aspect / 1.45);
       kit.scale.setScalar(fit);
-      kit.position.set(shake, -.47 - (1 - e) * 1.4, -2);
+      kit.position.set(shake, -.45 - (1 - e) * 1.5, -2);
       kit.rotation.set(-.12 - (1 - e) * .6, 0, shake * .6);
-      if (halo && kit.visible) drawChart(now);
 
       balls = balls.filter(b => {
         b.t += dt;
@@ -334,11 +444,11 @@
       return { open: e, tint };
     }
 
-    compose();
-    drawChart(0);
+    const redraw = () => { print(); drawChart(); engrave(); };
+    redraw();
+    document.fonts.load('600 20px "Mountain Serif"', '燈號解讀摩斯電碼正確').then(redraw);
     return {
       update, reset, addSymbol, nextRow, addAnswer, finishLetter, erase, grade,
-      redrawChart: () => drawChart(performance.now()),
       get busy() { return jobs.length > 0 || judge !== null; },
       get answer() { return answer; }
     };

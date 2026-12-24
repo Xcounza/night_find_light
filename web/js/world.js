@@ -34,6 +34,10 @@ window.N = window.N || {};
 
   Object.assign(N, { T, V, flat, add, box, cyl, rod, canvas, texture, sprite });
 
+  // 受困者與瞭望台的水平距離；塔頂高度固定，用降低地面做出高塔
+  N.DISTANCE = 105;
+  const DROP = 18;
+
   // 手機用較少的樹與地形格數；keepClear(x, z) 為 true 的位置不種樹
   N.createWorld = function ({ trees: treeCount = 3200, detail = 240, ratio = 1.5, keepClear = () => false } = {}) {
     const renderer = new T.WebGLRenderer({ antialias: true });
@@ -45,7 +49,7 @@ window.N = window.N || {};
     document.getElementById('stage').appendChild(renderer.domElement);
 
     const scene = new T.Scene();
-    scene.fog = new T.FogExp2(0x16294a, .0055);
+    scene.fog = new T.FogExp2(0x16294a, .0042);
     scene.background = new T.Color(0x0c1a34);
     const camera = new T.PerspectiveCamera(64, 1, .1, 1500);
     camera.position.set(0, 24, 0);
@@ -70,7 +74,7 @@ window.N = window.N || {};
     const fbm = (x, y) => { let v = 0, a = .5; for (let k = 0; k < 5; k++) { v += a * noise(x, y); x *= 2.03; y *= 2.03; a *= .5; } return v; };
     const height = (x, z) => {
       const r = Math.hypot(x, z);
-      return Math.min(1, r / 45) * (fbm(x * .02 + 7, z * .02 + 3) - .5) * 22 + Math.max(0, r - 50) * .05 + Math.max(0, r - 150) * fbm(x * .012, z * .012) * .75;
+      return Math.min(1, r / 45) * (fbm(x * .02 + 7, z * .02 + 3) - .5) * 22 + Math.max(0, r - 50) * .05 + Math.max(0, r - 150) * fbm(x * .012, z * .012) * .75 - DROP;
     };
 
     const hemi = new T.HemisphereLight(0x6a8ad0, 0x0b1208, .55);
@@ -98,10 +102,10 @@ window.N = window.N || {};
       mg.fillStyle = shade;
       mg.fillRect(0, 0, 256, 256);
     });
-    const moon = add(scene, new T.CircleGeometry(13, 48), new T.MeshBasicMaterial({ map: texture(moonCanvas), fog: false }), 220, 210, -520);
+    const moon = add(scene, new T.CircleGeometry(13, 48), new T.MeshBasicMaterial({ map: texture(moonCanvas), fog: false }), 220, 142, -520);
     moon.lookAt(0, 24, 0);
     const halo = sprite(scene, 0x8fa9e0, 92);
-    halo.position.set(222, 212, -526);
+    halo.position.set(222, 143, -526);
     halo.material.opacity = .4;
 
     const plane = new T.PlaneGeometry(760, 760, detail, detail);
@@ -156,17 +160,8 @@ window.N = window.N || {};
     }
     clearTrees();
 
-    const wood = flat(0x6a4a2f, .85), black = flat(0x23272d, .55, .45), rubber = flat(0x111316, .8, .2),
-      yellow = flat(0xe0a521, .5, .35), steel = flat(0x8b939d, .35, .8), red = flat(0xc0392b, .5, .3);
-
-    const post = (a, y) => V(Math.sin(a) * 4.4, y, Math.cos(a) * 4.4);
-    for (let i = 0; i < 12; i++) {
-      const a = i / 12 * 6.283 + .26, n = a + 6.283 / 12;
-      if (Math.cos(a) > .3 || Math.cos(n) > .3) continue;
-      rod(scene, post(a, 20.6), post(a, 22), .11, wood);
-      rod(scene, post(a, 22), post(n, 22), .09, wood);
-    }
-    cyl(scene, 4.7, 4.7, .3, wood, 0, 20.45, 0);
+    const black = flat(0x23272d, .55, .45), rubber = flat(0x111316, .8, .2),
+      yellow = flat(0xe0a521, .5, .35), steel = flat(0x8b939d, .35, .8);
 
     // 探照燈：固定在鐵架上，所有光都掛在燈身上
     const rig = new T.Group();
@@ -189,7 +184,7 @@ window.N = window.N || {};
     const spot = angle => {
       const s = new T.SpotLight(0xffefc0, 0, 260, angle, .9, 1);
       s.position.z = -.45;
-      s.target.position.set(0, -12, -80);
+      s.target.position.set(0, -12, -96);
       rig.add(s, s.target);
       return s;
     };
@@ -204,8 +199,8 @@ window.N = window.N || {};
     const placeVictim = bearing => {
       const a = bearing * Math.PI / 180;
       victim.bearing = bearing;
-      victim.x = Math.sin(a) * 70;
-      victim.z = -Math.cos(a) * 70;
+      victim.x = Math.sin(a) * N.DISTANCE;
+      victim.z = -Math.cos(a) * N.DISTANCE;
       victim.y = height(victim.x, victim.z) + 7;
       flash.position.set(victim.x, victim.y, victim.z);
     };
@@ -217,7 +212,7 @@ window.N = window.N || {};
     function updateLight(dt, lit) {
       lamp += ((lit ? 1 : 0) - lamp) * Math.min(1, dt * 10);
       const on = rig.visible ? lamp : 0;
-      spotCore.intensity = 6 * on;
+      spotCore.intensity = 4.6 * on;
       spotWide.intensity = 2.6 * on;
       hemi.intensity = .14 + .42 * lamp;
       moonLight.intensity = .14 + .42 * lamp;

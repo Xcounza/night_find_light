@@ -52,6 +52,22 @@
         b.all.forEach(o => o.stop(now + .15));
       }
     },
+    // 機械聲：停止、話筒、棋子、蓋章；pitch 越低越沉，delay 是幾秒後響
+    tap(pitch, level, delay = 0) {
+      if (!ctx) return;
+      const at = ctx.currentTime + delay, gain = ctx.createGain(), source = ctx.createBufferSource(), band = ctx.createBiquadFilter(), body = ctx.createOscillator();
+      source.buffer = noise();
+      band.type = 'bandpass';
+      band.frequency.value = pitch * 5;
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(level * .5, at + .002);
+      gain.gain.exponentialRampToValueAtTime(.0005, at + .13);
+      body.frequency.setValueAtTime(pitch, at);
+      body.frequency.exponentialRampToValueAtTime(pitch * .6, at + .1);
+      source.connect(band); band.connect(gain); body.connect(gain); gain.connect(master);
+      source.start(at, Math.random(), .15);
+      body.start(at); body.stop(at + .15);
+    },
     // 旋翼：低頻噪音以每秒 13 次起伏；level 0 就停掉
     rotor(level) {
       if (!ctx) return;
