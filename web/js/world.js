@@ -1,4 +1,4 @@
-// 山景、瞭望台、探照燈、求救閃光與救援隊伍
+// 山景、瞭望台、探照燈與求救閃光（救援隊伍在 rescue.js）
 window.N = window.N || {};
 (function (N) {
   const T = window.THREE;
@@ -87,11 +87,26 @@ window.N = window.N || {};
     const starGeo = new T.BufferGeometry();
     starGeo.setAttribute('position', new T.Float32BufferAttribute(stars, 3));
     scene.add(new T.Points(starGeo, new T.PointsMaterial({ color: 0xbfd0ff, size: 1.3, sizeAttenuation: false, fog: false })));
-    add(scene, new T.SphereGeometry(14, 32, 32), new T.MeshBasicMaterial({ color: 0xf4eed6, fog: false }), 220, 210, -520);
+    // 月亮：月海用幾塊暗斑，外圈一層淡暈
+    const moonCanvas = canvas(256, 256), mg = moonCanvas.getContext('2d');
+    mg.fillStyle = '#f4eed6';
+    mg.fillRect(0, 0, 256, 256);
+    [[92, 84, 34], [128, 106, 26], [150, 76, 20], [84, 134, 28], [168, 128, 16], [118, 172, 12]].forEach(([x, y, r]) => {
+      const shade = mg.createRadialGradient(x, y, r * .2, x, y, r);
+      shade.addColorStop(0, 'rgba(150,146,134,.55)');
+      shade.addColorStop(1, 'rgba(150,146,134,0)');
+      mg.fillStyle = shade;
+      mg.fillRect(0, 0, 256, 256);
+    });
+    const moon = add(scene, new T.CircleGeometry(13, 48), new T.MeshBasicMaterial({ map: texture(moonCanvas), fog: false }), 220, 210, -520);
+    moon.lookAt(0, 24, 0);
+    const halo = sprite(scene, 0x8fa9e0, 92);
+    halo.position.set(222, 212, -526);
+    halo.material.opacity = .4;
 
-    const ground = new T.PlaneGeometry(760, 760, detail, detail);
-    ground.rotateX(-Math.PI / 2);
-    const pos = ground.attributes.position, colors = [], c = new T.Color(), dark = new T.Color(0x2c5034), pale = new T.Color(0x66634c);
+    const plane = new T.PlaneGeometry(760, 760, detail, detail);
+    plane.rotateX(-Math.PI / 2);
+    const pos = plane.attributes.position, colors = [], c = new T.Color(), dark = new T.Color(0x2c5034), pale = new T.Color(0x66634c);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
       pos.setY(i, height(x, z));
@@ -99,9 +114,18 @@ window.N = window.N || {};
       const j = .8 + rnd() * .35;
       colors.push(c.r * j, c.g * j, c.b * j);
     }
-    ground.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-    ground.computeVertexNormals();
-    scene.add(new T.Mesh(ground, new T.MeshStandardMaterial({ vertexColors: true, roughness: 1 })));
+    plane.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+    plane.computeVertexNormals();
+    scene.add(new T.Mesh(plane, new T.MeshStandardMaterial({ vertexColors: true, roughness: 1 })));
+
+    // 畫面上地面的實際高度（地形是三角網，和 height() 會差一點），人要站在上面
+    const cell = 760 / detail;
+    const ground = (x, z) => {
+      const i = Math.floor((x + 380) / cell), j = Math.floor((z + 380) / cell), u = (x + 380) / cell - i, v = (z + 380) / cell - j;
+      const at = (a, b) => height((i + a) * cell - 380, (j + b) * cell - 380);
+      return u + v <= 1 ? at(0, 0) + u * (at(1, 0) - at(0, 0)) + v * (at(0, 1) - at(0, 0))
+        : at(1, 1) + (1 - u) * (at(0, 1) - at(1, 1)) + (1 - v) * (at(1, 0) - at(1, 1));
+    };
 
     seed = 4242; // 兩端的樹種在同樣位置
     const dummy = new T.Object3D(), trees = [];
@@ -110,16 +134,27 @@ window.N = window.N || {};
       if (fbm(x * .035, z * .035) < .42 || keepClear(x, z)) continue;
       trees.push([x, height(x, z), z, .55 + rnd() * .85]);
     }
-    [[2, 3.2, 2.2, 0x21482f], [1.55, 2.8, 3.7, 0x2a5638], [1.05, 2.6, 5.1, 0x336442]].forEach(([r, h, y, color]) => {
-      const mesh = new T.InstancedMesh(new T.ConeGeometry(r, h, 9), flat(color), trees.length);
-      trees.forEach((t, i) => {
-        dummy.position.set(t[0], t[1] + y * t[3], t[2]);
-        dummy.scale.setScalar(t[3]);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-      });
+    const layers = [[2, 3.2, 2.2, 0x21482f], [1.55, 2.8, 3.7, 0x2a5638], [1.05, 2.6, 5.1, 0x336442]].map(([r, h, y, color]) =>
+      [new T.InstancedMesh(new T.ConeGeometry(r, h, 9), flat(0xffffff), trees.length), y, new T.Color(color)]);
+    layers.push([new T.InstancedMesh(new T.CylinderGeometry(.16, .26, 1.4, 6), flat(0xffffff), trees.length), .5, new T.Color(0x3a2c20)]);
+    layers.forEach(([mesh, , color]) => {
+      trees.forEach((t, i) => mesh.setColorAt(i, c.copy(color).multiplyScalar(.78 + .5 * hash(t[0], t[2]))));
       scene.add(mesh);
     });
+    // hidden(x, z) 為 true 的樹縮成零，讓出救援路線
+    function clearTrees(hidden) {
+      layers.forEach(([mesh, y]) => {
+        trees.forEach((t, i) => {
+          dummy.position.set(t[0], t[1] + y * t[3], t[2]);
+          dummy.rotation.y = t[3] * 40;
+          dummy.scale.setScalar(hidden && hidden(t[0], t[2]) ? 0 : t[3]);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+      });
+    }
+    clearTrees();
 
     const wood = flat(0x6a4a2f, .85), black = flat(0x23272d, .55, .45), rubber = flat(0x111316, .8, .2),
       yellow = flat(0xe0a521, .5, .35), steel = flat(0x8b939d, .35, .8), red = flat(0xc0392b, .5, .3);
@@ -176,20 +211,6 @@ window.N = window.N || {};
     };
     placeVictim(30);
 
-    const heli = new T.Group();
-    scene.add(heli);
-    add(heli, new T.SphereGeometry(2, 20, 16), red).scale.set(1, .8, 1.5);
-    rod(heli, V(0, .3, 2), V(0, .8, 7), .35, red);
-    const rotor = new T.Group();
-    rotor.position.y = 2;
-    heli.add(rotor);
-    box(rotor, 11, .08, .45, rubber, 0, 0, 0);
-    box(rotor, .45, .08, 11, rubber, 0, 0, 0);
-    sprite(heli, 0xfff2c0, 7).position.y = -2.2;
-    const beacon = sprite(heli, 0xff4040, 2);
-    beacon.position.set(0, 1, 7);
-    const team = [0, 1, 2, 3, 4].map(() => sprite(scene, 0xffa640, 2.6));
-
     const bgOn = new T.Color(0x0c1a34), bgOff = new T.Color(0x02050c);
     let lamp = 1;
     // lit：探照燈開關；回傳目前亮度 0~1
@@ -204,31 +225,6 @@ window.N = window.N || {};
       scene.background.copy(bgOff).lerp(bgOn, lamp);
     }
 
-    function hideRescue() {
-      heli.visible = false;
-      team.forEach(s => { s.visible = false; });
-    }
-
-    function rescue(unit, t, dt, now) {
-      const e = Math.min(1, t / 5), m = e * e * (3 - 2 * e);
-      if (unit === 'heli') {
-        heli.visible = true;
-        heli.position.set(victim.x - 55 * (1 - m), victim.y + 9 + 18 * (1 - m), victim.z + 25 * (1 - m));
-        heli.rotation.y = -1.1;
-        rotor.rotation.y += dt * 28;
-        beacon.visible = now % 800 < 400;
-      } else {
-        team.forEach((s, i) => {
-          const f = Math.max(0, Math.min(1, t / 5.5 - i * .04));
-          const x = victim.x * (.25 + .72 * f) + Math.sin(f * 14 + i) * 2, z = victim.z * (.25 + .72 * f);
-          s.visible = true;
-          s.position.set(x, height(x, z) + 7 + Math.sin(now / 150 + i) * .3, z);
-        });
-      }
-      return unit === 'heli' ? heli.position : team[0].position;
-    }
-    hideRescue();
-
-    return { height, renderer, scene, camera, rig, flash, victim, placeVictim, updateLight, rescue, hideRescue };
+    return { height, ground, clearTrees, renderer, scene, camera, rig, flash, victim, placeVictim, updateLight };
   };
 })(window.N);

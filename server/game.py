@@ -20,7 +20,9 @@ ACK_TIMEOUT = 2.0
 CHECK_TIMEOUT = 25.0
 LOCK_TIMEOUT = 8.0
 SIGNAL_LOST = 6.0         # 收訊中這麼久沒看到光，視為訊號中斷
-RECEIVED_TIMEOUT = 60.0   # 受困者沒按「收到」時自動結束
+RECEIVED_TIMEOUT = 60.0   # 救援抵達後，受困者沒按「收到」時自動結束
+RESCUE_CALL = 4.0         # 派遣後先講完電話，兩端才一起開始播救援
+RESCUE_ARRIVE = 14.0      # 派遣後這麼久救援抵達，受困者才能按「收到」
 MIN_FLASH_PERIOD = 0.34   # 手動打燈也不超過每秒 3 閃
 SPOT_TIME = 3.0           # 探照燈要連續照到亮著的求救燈這麼久，才算找到
 RUNNING = ("check", "search", "found", "receiving", "decoding", "dispatch", "rescue")
@@ -73,7 +75,10 @@ class Game:
         self.wrong = 0
         self.started = None
         self.seconds = None
-        self.received_deadline = None
+        self.rescue_before = 0.0      # 暫停前已播的救援秒數
+        self.rescue_since = None      # 目前這段從何時開始；暫停時為 None
+        self.phases = {}              # 各階段花的秒數，不含暫停
+        self.last_tick = self.clock()
         self.last_key = -10.0
         self.key_on = False
 
@@ -84,6 +89,11 @@ class Game:
     @property
     def victim_hard(self):
         return bool(self.phone_ready and self.phone_ready["hard"])
+
+    @property
+    def rescue_time(self):
+        """派遣後經過的秒數，暫停時不走。兩端的救援動畫都以它為準。"""
+        return self.rescue_before + (self.clock() - self.rescue_since if self.rescue_since is not None else 0)
 
     def event(self, source, name, **detail):
         self.db.event(self.mission, source, name, **detail)
@@ -109,14 +119,19 @@ class Game:
             "ready": self.phone_ready is not None, "fog": self.fog, "env": self.env, "unit": self.unit,
             "found": self.bearing is not None, "spot_seconds": SPOT_TIME,
         }
+        if self.unit and self.state != "done":
+            view["rescue"] = {"ms": round(self.rescue_time * 1000), "call_ms": round(RESCUE_CALL * 1000),
+                              "arrive_ms": round(RESCUE_ARRIVE * 1000), "running": self.rescue_since is not None}
+        if self.state == "done":
+            view["report"] = {"word": self.word, "seconds": self.seconds, "wrong": self.wrong, "unit": self.unit,
+                              "bearing": self.bearing, "simulated": self.simulated,
+                              "phases": {k: round(v, 1) for k, v in self.phases.items()}}
         if role == "console":
             view |= {
                 "hard": self.hard, "victim_hard": self.victim_hard, "checks": self.checks, "bearing": self.bearing,
                 "angle": self.angle, "length": len(self.word) if self.word else None, "wrong": self.wrong,
                 "previous": self.previous, "fog_threshold": self.fog_threshold, "simulated": self.simulated,
             }
-            if self.state == "done":
-                view["report"] = {"word": self.word, "seconds": self.seconds, "wrong": self.wrong, "unit": self.unit}
         elif role == "phone":
             view |= {"hard": self.victim_hard, "word": self._word_for_phone(), "sent": self.captured,
                      "seconds": self.seconds}
@@ -187,6 +202,10 @@ class Game:
 
     def tick(self):
         now = self.clock()
+        if self.started is not None and self.state in RUNNING:
+            phase = "search" if self.state == "found" else self.state
+            self.phases[phase] = self.phases.get(phase, 0) + now - self.last_tick
+        self.last_tick = now
         for command_id, (name, sent) in list(self.pending.items()):
             if now - sent > ACK_TIMEOUT:
                 del self.pending[command_id]
@@ -220,7 +239,7 @@ class Game:
                 self.event("server", "signal_lost", light=self.light_on)
                 for role in ("console", "phone"):
                     self.send(role, "note", {"text": "訊號中斷：光感測被遮住或沒對準求救燈", "kind": "signal_lost"})
-        if self.state == "rescue" and self.received_deadline and now > self.received_deadline:
+        if self.state == "rescue" and self.rescue_time > RESCUE_ARRIVE + RECEIVED_TIMEOUT:
             self._finish("completed_no_reply")
 
     # ---------- 停止與恢復 ----------
@@ -229,6 +248,7 @@ class Game:
             return
         assert reason in REASONS
         self.previous, self.reason = self.state, reason
+        self.rescue_before, self.rescue_since = self.rescue_time, None
         self.key_on = False
         self.command("stop")
         self.go("paused")
@@ -251,13 +271,15 @@ class Game:
             self._begin_capture(4000)
             self.broadcast()
         else:
+            if back == "rescue":
+                self.rescue_since = self.clock()
             self.go(back)
 
     def _finish(self, result):
         self.seconds = round(self.clock() - self.started) if self.started is not None else None
         self.db.update("missions", self.mission, ended=time.time(), result=result, seconds=self.seconds,
                        wrong=self.wrong, unit=self.unit, bearing=self.bearing, word=self.word)
-        self.received_deadline = None
+        self.rescue_since = None
         self.command("stop")
         self.go("done" if result.startswith("completed") else "idle")
 
@@ -353,7 +375,7 @@ class Game:
         self.unit = unit
         self.command("oled", lines=["HELP IS COMING", "HELICOPTER" if unit == "heli" else "GROUND TEAM"])
         self.command("buzz", pattern="reply")
-        self.received_deadline = self.clock() + RECEIVED_TIMEOUT
+        self.rescue_since = self.clock()
         self.go("rescue")
 
     def _console_stop(self, payload):
@@ -426,6 +448,8 @@ class Game:
 
     def _phone_received(self, payload):
         self.need("rescue")
+        if self.rescue_time < RESCUE_ARRIVE:
+            raise Rejected("救援還沒抵達")
         self.event("phone", "received")
         self._finish("completed")
 

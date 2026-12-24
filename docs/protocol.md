@@ -27,6 +27,13 @@
 
 兩種難度在搜尋時都由受困者按住手電筒打燈（`key{on}`），系統不自動閃。「受困者按著」而且「光敏看到亮」**連續 3 秒**才進入 `found`；放開、轉走或被遮住就重新計時。只有別的光源、受困者沒按，不算找到。
 
+## 救援同步
+
+派遣成功後，`state` 對兩端都帶 `rescue{ms,call_ms,arrive_ms,running}`：`ms` 是派遣後經過的毫秒數，兩端的動畫位置只由它算出。0～4 秒通話，4～14 秒接近，14 秒抵達；暫停時停錶，繼續後接著走。
+
+- 抵達前送來的 `received` 會被拒絕；抵達後 60 秒沒按，自動結束並記為 `completed_no_reply`。
+- `done` 時兩端都收到 `report{word,seconds,wrong,unit,bearing,simulated,phases}`；`phases` 是各階段秒數，不含暫停。
+
 ## 手機 → 後端
 
 `ready{hard,word}`、`key{on}`、`whistle{on}`、`again`、`received`、`stop`、`history`

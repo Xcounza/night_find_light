@@ -5,11 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>夜山尋光｜搜救員</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="stage"></div>
 <div id="tint"></div>
+<div id="scope"></div>
+<div id="veil"></div>
+<div id="compass" aria-hidden="true"></div>
+<svg id="ring" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50"/><circle cx="60" cy="60" r="50" pathLength="1"/></svg>
 <div id="center"></div>
 <div id="subtitle" aria-live="polite"></div>
 <div id="hud"><span id="hint" aria-live="polite"></span><span id="keys"></span></div>
@@ -22,6 +27,8 @@
 <script src="js/net.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/world.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/rescue.js"></script>
 <script src="js/notebook.js"></script>
 <script src="js/cabin.js"></script>
 <script src="js/app.js"></script>

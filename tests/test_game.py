@@ -1,5 +1,7 @@
 import pytest
 
+from server.game import RECEIVED_TIMEOUT, RESCUE_ARRIVE
+
 
 def test_full_easy_mission(rig):
     r = rig()
@@ -8,6 +10,7 @@ def test_full_easy_mission(rig):
     assert "".join(letters) == "HELP"
     r.say("console", "dispatch", unit="heli")
     assert r.game.state == "rescue"
+    r.run(RESCUE_ARRIVE + .1)
     r.say("phone", "received")
     assert r.game.state == "done"
     row = r.db.missions()[0]
@@ -210,6 +213,7 @@ def test_two_missions_in_a_row(rig):
     for word in ("HELP", "FIRE"):
         r.to_dispatch(word=word)
         r.say("console", "dispatch", unit="team")
+        r.run(RESCUE_ARRIVE + .1)
         r.say("phone", "received")
         assert r.game.state == "done"
         r.say("console", "end")
@@ -319,3 +323,70 @@ def test_fog_boundary(rig, humidity, state):
     r.run(6)
     r.say("console", "dispatch", unit="heli")
     assert r.game.state == state
+
+
+# ---------- 救援動畫兩端共用同一個時鐘 ----------
+def to_rescue(r, unit="team"):
+    r.to_dispatch(word="HELP")
+    assert "rescue" not in r.got("phone", "state")[-1]
+    r.say("console", "dispatch", unit=unit)
+    assert r.game.state == "rescue"
+
+
+def test_both_ends_get_the_same_rescue_clock(rig):
+    r = rig()
+    to_rescue(r)
+    r.run(5)
+    r.game.broadcast()
+    console, phone = (r.got(role, "state")[-1]["rescue"] for role in ("console", "phone"))
+    assert console == phone and phone["ms"] == pytest.approx(5000, abs=150) and phone["running"]
+
+
+def test_received_is_rejected_until_help_arrives(rig):
+    r = rig()
+    to_rescue(r)
+    r.run(RESCUE_ARRIVE - 1)
+    r.say("phone", "received")
+    assert r.game.state == "rescue" and r.got("phone", "error")[-1]["text"] == "救援還沒抵達"
+    r.run(1.2)
+    r.say("phone", "received")
+    assert r.game.state == "done"
+
+
+def test_pause_freezes_rescue_clock_and_deadline(rig):
+    r = rig()
+    to_rescue(r)
+    r.run(6)
+    r.say("console", "stop")
+    r.run(RECEIVED_TIMEOUT * 2)
+    paused = r.got("phone", "state")[-1]["rescue"]
+    assert not paused["running"] and paused["ms"] == pytest.approx(6000, abs=150)
+    r.say("console", "resume")
+    r.run(1)
+    assert r.game.state == "rescue" and r.game.rescue_time == pytest.approx(7, abs=.2)
+
+
+def test_no_reply_ends_mission_after_deadline(rig):
+    r = rig()
+    to_rescue(r)
+    r.run(RESCUE_ARRIVE + RECEIVED_TIMEOUT - 1)
+    assert r.game.state == "rescue"
+    r.run(2)
+    assert r.game.state == "done" and r.db.missions()[0]["result"] == "completed_no_reply"
+
+
+def test_report_has_phases_and_excludes_pause(rig):
+    r = rig()
+    to_rescue(r)
+    r.say("phone", "stop")
+    r.run(30)
+    r.say("console", "resume")
+    r.run(RESCUE_ARRIVE + .1)
+    assert all("report" not in state for role in ("console", "phone") for state in r.got(role, "state"))
+    r.say("phone", "received")
+    console, phone = (r.got(role, "state")[-1]["report"] for role in ("console", "phone"))
+    assert console == phone and console["word"] == "HELP"
+    phases = console["phases"]
+    assert {"search", "receiving", "rescue"} <= set(phases)
+    assert phases["rescue"] == pytest.approx(RESCUE_ARRIVE, abs=.3)
+    assert sum(phases.values()) == pytest.approx(console["seconds"] - 30, abs=1.5)

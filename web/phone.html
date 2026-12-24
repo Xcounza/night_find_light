@@ -6,11 +6,13 @@
 <meta name="theme-color" content="#060c1c">
 <title>夜山尋光｜受困者</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="phone.css">
 </head>
 <body>
 <div id="stage"></div>
 <div id="fade"></div>
+<div id="veil"></div>
 <header id="top">
   <span id="status" aria-live="polite"></span>
   <button id="stop" hidden><i></i><span>長按停止</span></button>
@@ -18,18 +20,18 @@
 <main id="center"></main>
 <footer id="controls" hidden>
   <p id="tip"></p>
-  <div id="bar">
-    <button id="prev" aria-label="上一個道具">‹</button>
-    <button id="use"></button>
-    <button id="next" aria-label="下一個道具">›</button>
-  </div>
-  <p id="prop"></p>
+  <button id="use"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="56"/><circle cx="60" cy="60" r="56" pathLength="1"/></svg><span id="use-text"></span></button>
+  <div id="props" role="group" aria-label="道具"></div>
 </footer>
 <div id="toast" role="status"></div>
 <div id="overlay" role="dialog"></div>
 <script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
 <script src="js/net.js"></script>
+<script src="js/audio.js"></script>
 <script src="js/world.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/rescue.js"></script>
 <script src="js/phone.js"></script>
 </body>
 </html>

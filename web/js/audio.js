@@ -1,6 +1,13 @@
-// 哨音：兩個相近頻率加快速顫動，模擬哨子裡的滾珠
+// 全部即時合成。哨音：兩個相近頻率加快速顫動，模擬哨子裡的滾珠
 (function (N) {
-  let ctx = null, master = null, blowing = null;
+  let ctx = null, master = null, blowing = null, engine = null, hiss = null, lastStep = 0;
+  function noise() {
+    if (hiss) return hiss;
+    hiss = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = hiss.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return hiss;
+  }
   N.audio = {
     volume: .5,
     // 瀏覽器規定要在使用者點擊後才能發聲
@@ -44,6 +51,49 @@
         b.gain.gain.linearRampToValueAtTime(0, now + .12);
         b.all.forEach(o => o.stop(now + .15));
       }
+    },
+    // 旋翼：低頻噪音以每秒 13 次起伏；level 0 就停掉
+    rotor(level) {
+      if (!ctx) return;
+      if (level <= .01 && !engine) return;
+      if (!engine) {
+        const source = ctx.createBufferSource(), low = ctx.createBiquadFilter(), chop = ctx.createGain(), beat = ctx.createOscillator(), depth = ctx.createGain(), gain = ctx.createGain();
+        source.buffer = noise();
+        source.loop = true;
+        low.type = 'lowpass';
+        chop.gain.value = .5;
+        beat.type = 'sawtooth';
+        beat.frequency.value = 13;
+        depth.gain.value = .45;
+        gain.gain.value = 0;
+        beat.connect(depth);
+        depth.connect(chop.gain);
+        source.connect(low); low.connect(chop); chop.connect(gain); gain.connect(master);
+        source.start(); beat.start();
+        engine = { source, beat, low, gain };
+      }
+      const now = ctx.currentTime;
+      engine.gain.gain.setTargetAtTime(level * .55, now, .15);
+      engine.low.frequency.setTargetAtTime(140 + 520 * level, now, .2);   // 越近越清楚
+      if (level <= .01) {
+        const old = engine;
+        engine = null;
+        old.source.stop(now + 1);
+        old.beat.stop(now + 1);
+      }
+    },
+    // 腳步：踩在碎石上的短噪音；依時間間隔自己決定要不要響
+    steps(level) {
+      if (!ctx || level <= .02 || ctx.currentTime - lastStep < .27 + Math.random() * .08) return;
+      lastStep = ctx.currentTime;
+      const source = ctx.createBufferSource(), band = ctx.createBiquadFilter(), gain = ctx.createGain();
+      source.buffer = noise();
+      band.type = 'bandpass';
+      band.frequency.value = 700 + Math.random() * 900;
+      gain.gain.setValueAtTime(level * .16, lastStep);
+      gain.gain.exponentialRampToValueAtTime(.0005, lastStep + .11);
+      source.connect(band); band.connect(gain); gain.connect(master);
+      source.start(lastStep, Math.random(), .12);
     }
   };
 })(window.N = window.N || {});
