@@ -1,0 +1,11 @@
+抓到 | 點劃分界改成 700 毫秒 | 45 | ['tests/test_game.py::test_full_easy_mission', 'tests/test_game.py::test_console_never_sees_answer_before_done']
+抓到 | 找到門檻 3 秒改成 1 秒 | 3 | ['tests/test_game.py::test_found_only_after_three_seconds[False]', 'tests/test_game.py::test_found_only_after_three_seconds[True]']
+抓到 | 沒按手電筒也算找到 | 1 | ['tests/test_game.py::test_other_light_is_not_the_victim']
+抓到 | 起霧時不擋直升機 | 3 | ['tests/test_game.py::test_fog_blocks_helicopter_only', 'tests/test_game.py::test_fog_boundary[80-dispatch]']
+抓到 | 起霧判定 >= 改成 > | 1 | ['tests/test_game.py::test_fog_boundary[80-dispatch]']
+抓到 | 重複訊息照樣執行 | 1 | ['tests/test_game.py::test_duplicate_message_runs_once']
+抓到 | 斷線後不檢查就能繼續 | 2 | ['tests/test_game.py::test_disconnect_pauses_and_needs_reconnect[phone]', 'tests/test_game.py::test_disconnect_pauses_and_needs_reconnect[device]']
+抓到 | 私有 API 不檢查本機 | 3 | ['tests/test_app.py::test_private_api_is_local_only[/api/pairing]', 'tests/test_app.py::test_private_api_is_local_only[/api/missions]']
+抓到 | 主控板不驗 token | 3 | ['tests/test_app.py::test_device_needs_token[]', 'tests/test_app.py::test_device_needs_token[Bearer wrong]']
+抓到 | 答錯不計次 | 2 | ['tests/test_game.py::test_wrong_answer_restarts_capture', 'tests/test_game.py::test_duplicate_message_runs_once']
+還原後： 107 passed, 4 warnings in 1.78s

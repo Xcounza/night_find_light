@@ -1,0 +1,18 @@
+LAN GET /            -> 307 /phone
+LAN GET /api/pairing          -> 403
+LAN GET /api/missions         -> 403
+LAN GET /api/missions/17      -> 403
+LAN GET /config.local.json    -> 404
+LAN GET /data/rescue.db       -> 404
+LAN GET /../config.local.json -> 404
+LAN ws/console       -> HTTP 403
+LAN ws/device no tok -> HTTP 403
+LAN ws/device bad tok-> HTTP 403
+LAN ws/phone wrong code #1 -> closed 4401
+LAN ws/phone wrong code #2 -> closed 4401
+LAN ws/phone wrong code #3 -> closed 4401
+LAN ws/phone wrong code #4 -> closed 4429
+rows before ({'missions': (25, 25), 'attempts': (36, 36), 'commands': (996, 996)}, 6)
+rows after  ({'missions': (25, 25), 'attempts': (36, 36), 'commands': (996, 996)}, 12)
+mission/attempt/command unchanged: True
+local GET /api/missions -> 200

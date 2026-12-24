@@ -1,0 +1,22 @@
+   6.2s state idle mission 25
+   6.7s state pairing mission 26
+   8.8s second phone closed 4409
+   8.8s phone error {"text": "請輸入 2 到 6 個英文字母", "type": "ready"}
+   9.1s phone error {"text": "沒有權限或沒有這個動作", "type": "dispatch"}
+   9.7s state check mission 26
+  23.6s state search mission 26
+  24.7s victim holds torch
+  25.6s light seen, stop turning
+  28.6s state found mission 26
+  31.6s state receiving mission 26
+  41.6s state decoding mission 26
+  41.7s console graded {"ok": false}
+  41.7s state receiving mission 26
+  42.7s same wrong answer sent 3 times, wrong = 1
+  53.3s state decoding mission 26
+  53.3s console graded {"ok": true}
+  53.3s state dispatch mission 26
+  53.4s state rescue mission 26
+  54.5s state done mission 26
+  54.5s report {"word": "HELP", "seconds": 31, "wrong": 1, "unit": "heli"}
+  54.5s state idle mission 26

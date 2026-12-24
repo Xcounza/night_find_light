@@ -309,3 +309,13 @@ def test_easy_victim_can_release_after_capture_starts(rig):
     r.say("phone", "key", on=False)
     assert not r.got("phone", "error")
     r.until("decoding")
+
+
+@pytest.mark.parametrize("humidity, state", [(79.9, "rescue"), (80, "dispatch"), (80.1, "dispatch")])
+def test_fog_boundary(rig, humidity, state):
+    """門檻 80：剛好 80 就算起霧，直升機不能起飛。"""
+    r = rig(humidity=humidity)
+    r.to_dispatch()
+    r.run(6)
+    r.say("console", "dispatch", unit="heli")
+    assert r.game.state == state
