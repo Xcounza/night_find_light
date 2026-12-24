@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060c1c">
+<title>夜山尋光｜受困者</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="phone.css">
+</head>
+<body>
+<div id="stage"></div>
+<div id="fade"></div>
+<header id="top">
+  <span id="status" aria-live="polite"></span>
+  <button id="stop" hidden><i></i><span>長按停止</span></button>
+</header>
+<main id="center"></main>
+<footer id="controls" hidden>
+  <p id="tip"></p>
+  <div id="bar">
+    <button id="prev" aria-label="上一個道具">‹</button>
+    <button id="use"></button>
+    <button id="next" aria-label="下一個道具">›</button>
+  </div>
+  <p id="prop"></p>
+</footer>
+<div id="toast" role="status"></div>
+<div id="overlay" role="dialog"></div>
+<script src="vendor/three.min.js"></script>
+<script src="js/net.js"></script>
+<script src="js/world.js"></script>
+<script src="js/phone.js"></script>
+</body>
+</html>
