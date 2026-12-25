@@ -16,6 +16,7 @@ int bestValue = 0;
 float bestAngle = 0, lockFrom = 0;
 bool checkOled = false, checkLight = false;
 char lightDetail[80] = "";
+bool findSide = false, sideFlipped = false;   // 方向校正：燈放右邊，掃描後判斷左右有沒有相反
 unsigned long lastHeard = 0;
 
 void nextStep() { step++; stepAt = millis(); }
@@ -92,8 +93,16 @@ void selfCheckUpdate(unsigned long now) {
         int off = average(), diff = abs(lampLevel - off);
         checkLight = diff >= MIN_DIFF;
         lightDetail[0] = 0;
+        if (findSide && checkLight && fabsf(bestAngle) < 10) {
+          checkLight = false;
+          strcpy(lightDetail, "燈太靠近中央，請往右放");
+        } else if (findSide && checkLight && bestAngle < 0) {
+          flipDirection();
+          bestAngle = -bestAngle;
+          sideFlipped = true;
+        }
         if (checkLight) { haveProfile = true; eyeCalibrate(off, lampLevel, bestAngle); }
-        else snprintf(lightDetail, sizeof lightDetail, "亮暗差 %d，太亮或沒照到燈", diff);
+        else if (!lightDetail[0]) snprintf(lightDetail, sizeof lightDetail, "亮暗差 %d，太亮或沒照到燈", diff);
         Serial.printf("光檢查：方向 %.0f 度，燈滅 %d，燈亮 %d\n", bestAngle, off, lampLevel);
         servoGo(0, SCAN_SPEED);
         nextStep();
@@ -104,6 +113,12 @@ void selfCheckUpdate(unsigned long now) {
       eyeReset(now);
       job = NONE;
       char payload[260];
+      if (findSide) {
+        snprintf(payload, sizeof payload, "{\"ok\":%s,\"changed\":%s,\"deg\":%.0f,\"detail\":\"%s\"}",
+                 checkLight ? "true" : "false", sideFlipped ? "true" : "false", bestAngle, lightDetail);
+        sendMessage("direction", payload);
+        break;
+      }
       snprintf(payload, sizeof payload,
                "{\"oled\":{\"ok\":%s,\"detail\":\"%s\"},\"dht\":{\"ok\":%s,\"detail\":\"%s\"},\"light\":{\"ok\":%s,\"detail\":\"%s\"}}",
                checkOled ? "true" : "false", checkOled ? "" : "找不到螢幕", dhtGood ? "true" : "false",
@@ -187,7 +202,12 @@ const char* execute(const char* type, const cJSON* payload) {
     const cJSON* lines = cJSON_GetObjectItem(payload, "lines");
     const char* first = cJSON_GetStringValue(cJSON_GetArrayItem(lines, 0));
     const char* second = cJSON_GetStringValue(cJSON_GetArrayItem(lines, 1));
-    return oledShow(first ? first : "", second ? second : "") ? nullptr : "oled not found";
+    first = first ? first : "";
+    second = second ? second : "";
+    bool shown = cJSON_IsTrue(cJSON_GetObjectItem(payload, "keys"))
+                   ? keysShow(first, second, cJSON_IsTrue(cJSON_GetObjectItem(payload, "fresh")))
+                   : oledShow(first, second);
+    return shown ? nullptr : "oled not found";
   }
   if (!strcmp(type, "buzz")) {
     const char* name = text(payload, "pattern");
@@ -197,7 +217,14 @@ const char* execute(const char* type, const cJSON* payload) {
     buzzerPlay(rhythm);
     return nullptr;
   }
-  if (!strcmp(type, "selfcheck")) { startJob(SELF_CHECK); return nullptr; }
+  if (!strcmp(type, "selfcheck")) { findSide = false; startJob(SELF_CHECK); return nullptr; }
+  if (!strcmp(type, "direction")) {
+    if (!SERVO_INSTALLED) return "no servo";
+    findSide = true;
+    sideFlipped = false;
+    startJob(SELF_CHECK);
+    return nullptr;
+  }
   if (!strcmp(type, "lock")) {
     if (!calibrated) return "not calibrated";
     startJob(LOCK);
@@ -260,12 +287,21 @@ void setup() {
 }
 
 void loop() {
-  static unsigned long last = millis(), sampled = 0, angleSent = 0;
+  static unsigned long last = millis(), sampled = 0, angleSent = 0, drawn = 0;
   static float reported = 999;
   static int shown = -1;
   unsigned long now = millis();
-  float seconds = (now - last) / 1000.0f;
+  float seconds = min(now - last, 50UL) / 1000.0f;   // 偶爾被網路或螢幕卡住時，舵機不可一次補跑一大段
   last = now;
+
+  // 要在處理訊息之前，否則會蓋掉後端剛送來的畫面
+  int status = online ? 2 : WiFi.status() == WL_CONNECTED ? 1 : 0;
+  if (status != shown) {
+    shown = status;
+    if (status == 0) oledShow("NO WIFI", WIFI_SSID);
+    else if (status == 1) oledShow("WIFI OK", "NO SERVER");
+    else oledShow("CONNECTED", "READY");
+  }
 
   Incoming message;
   while (xQueueReceive(inbox, &message, 0) == pdTRUE) {
@@ -277,14 +313,6 @@ void loop() {
   }
   if (!online) halt("沒有連線");
   else if (now - lastHeard > HEARTBEAT_LIMIT_MS) halt("超過 2 秒沒收到後端訊息");
-
-  int status = online ? 2 : WiFi.status() == WL_CONNECTED ? 1 : 0;
-  if (status != shown) {
-    shown = status;
-    if (status == 0) oledShow("NO WIFI", WIFI_SSID);
-    else if (status == 1) oledShow("WIFI OK", "NO SERVER");
-    else oledShow("CONNECTED", "READY");
-  }
 
   lampUpdate(now);
   servoUpdate(now, seconds);
@@ -298,8 +326,16 @@ void loop() {
     else {
       if (job == LOCK) lockUpdate(now);
       unsigned long ended;
-      if (eyeUpdate(now, angle, ended)) sendLight(lit, ended);
+      if (eyeUpdate(now, angle, ended)) {
+        sendLight(lit, ended);
+        if (keysOn) keysEdge(lit, ended);
+      }
     }
+  }
+
+  if (keysOn && now - drawn >= KEYS_MS) {
+    drawn = now;
+    keysDraw(lit, now - litSince);
   }
 
   // 自檢時多讀幾次溫濕度，平常每 5 秒回報

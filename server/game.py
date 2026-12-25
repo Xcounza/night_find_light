@@ -23,6 +23,7 @@ SIGNAL_LOST = 6.0         # 收訊中這麼久沒看到光，視為訊號中斷
 RECEIVED_TIMEOUT = 60.0   # 救援抵達後，受困者沒按「收到」時自動結束
 RESCUE_CALL = 4.0         # 派遣後先講完電話，兩端才一起開始播救援
 RESCUE_ARRIVE = 14.0      # 派遣後這麼久救援抵達，受困者才能按「收到」
+HAND_GAP_MS = 900         # 手打時暗這麼久算一個字母結束；韌體的 LETTER_GAP_MS 要相同
 MIN_FLASH_PERIOD = 0.34   # 手動打燈也不超過每秒 3 閃
 SPOT_TIME = 3.0           # 探照燈要連續照到亮著的求救燈這麼久，才算找到
 RUNNING = ("check", "search", "found", "receiving", "decoding", "dispatch", "rescue")
@@ -50,8 +51,11 @@ class Game:
         self.simulated = False     # 目前連線的是模擬主控板；任務紀錄會標示
         self.env = None
         self.angle = 0.0
+        self.motor = None          # 馬達方向校正：{"status": run/ok/fail, "text"}
+        self.motor_deadline = None
         self.phone_ready = None    # {"hard": bool, "word": str | None}
         self.state = "idle"
+        self.beacon = None         # 求救機（OLED）目前顯示的內容；None 表示要重送
         self._clear_mission()
 
     # ---------- 共用 ----------
@@ -68,6 +72,8 @@ class Game:
         self.captured = ""
         self.receiver = None
         self.capture_open = False
+        self.fresh = False            # 求救機要清掉上一次收到的點劃
+        self.last_letter = ""         # 困難模式上一個字母的結果
         self.light_on = False
         self.light_since = self.clock()
         self.signal_warned = False
@@ -131,17 +137,42 @@ class Game:
                 "hard": self.hard, "victim_hard": self.victim_hard, "checks": self.checks, "bearing": self.bearing,
                 "angle": self.angle, "length": len(self.word) if self.word else None, "wrong": self.wrong,
                 "previous": self.previous, "fog_threshold": self.fog_threshold, "simulated": self.simulated,
+                "motor": self.motor,
             }
         elif role == "phone":
-            view |= {"hard": self.victim_hard, "word": self._word_for_phone(), "sent": self.captured,
-                     "seconds": self.seconds}
+            view |= {"hard": self.victim_hard, "seconds": self.seconds}
         return view
 
-    def _word_for_phone(self):
-        """困難模式被發現後才公布單字。"""
-        if self.victim_hard:
-            return self.word if self.bearing is not None else None
-        return self.phone_ready["word"] if self.phone_ready else self.word
+    # ---------- 求救機（OLED） ----------
+    def _beacon_view(self):
+        """受困者的求救機該顯示什麼。這些內容不會出現在手機上；回傳 None 表示由主控板自己顯示。"""
+        if self.state == "check" or self.motor_deadline:
+            return None
+        if self.state == "receiving" and self.victim_hard:
+            return {"lines": [f"{self.word:<6} SEND {self.word[len(self.captured)]}", self.last_letter or "READY"], "keys": True}
+        first, second = {
+            "search": ("THEY SEE YOU", "KEEP HOLDING") if self.light_on and self.key_on else ("HOLD YOUR TORCH", "NOT FOUND YET"),
+            "found": ("THEY SEE YOU", "HOLD ON") if self.bearing is None else ("YOU ARE FOUND!", "GET READY"),
+            "receiving": ("SIGNAL LOST", "CHECK LIGHT") if self.signal_warned else ("AUTO SENDING", "SENT: " + self.captured),
+            "decoding": ("ALL SENT", "THEY ARE READING") if self.captured == self.word
+                        else ("SENT: " + self.captured, "WRONG! RESEND"),
+            "dispatch": ("MESSAGE READ", "CALLING HELP..."),
+            "rescue": ("HELP ARRIVED", "PRESS RECEIVED") if self.rescue_time >= RESCUE_ARRIVE
+                      else ("HELP IS COMING", "HELICOPTER" if self.unit == "heli" else "GROUND TEAM"),
+            "paused": ("PAUSED", "PLEASE WAIT"),
+            "done": ("YOU ARE SAFE", ""),
+        }.get(self.state, ("RESCUE BEACON", "READY"))
+        return {"lines": [first, second]}
+
+    def _show_beacon(self):
+        """內容有變才送；主控板斷線、自檢或校正後會重送。"""
+        view = self._beacon_view()
+        if view is None or not self.online["device"]:
+            self.beacon = None
+        elif view != self.beacon or (self.fresh and view.get("keys")):
+            self.beacon = view
+            self.command("oled", **view, **({"fresh": True} if self.fresh and view.get("keys") else {}))
+            self.fresh = False
 
     def broadcast(self):
         for role in ("console", "phone"):
@@ -167,6 +198,7 @@ class Game:
         if online:
             self.seen_ids[role].clear()
             if role == "device":
+                self.beacon = None
                 self.pending.clear()
                 self.light_on = False      # 主控板可能重開過，舊的亮滅不算
                 if self.state not in RUNNING:
@@ -177,6 +209,8 @@ class Game:
             if role == "phone" and self.state in ("idle", "pairing", "done"):
                 self.phone_ready = None
             self.pause("lost_" + role)
+            if role in ("console", "device"):
+                self._direction_done("fail", "連線中斷，請再校正一次", stop=True)
         self.broadcast()
 
     def handle(self, role, message):
@@ -212,6 +246,8 @@ class Game:
                 self.db.update("commands", command_id, status="timeout")
                 self.event("server", "command_timeout", command=name, id=command_id)
                 self.pause("device_timeout")
+        if self.motor_deadline and now > self.motor_deadline:
+            self._direction_done("fail", "主控板沒有在時間內回報", stop=True)
         if self.state == "check" and self.check_deadline and now > self.check_deadline:
             self.check_deadline = None
             for name in ("board", "oled", "dht", "light"):
@@ -237,10 +273,10 @@ class Game:
                     and now - self.light_since > SIGNAL_LOST:
                 self.signal_warned = True
                 self.event("server", "signal_lost", light=self.light_on)
-                for role in ("console", "phone"):
-                    self.send(role, "note", {"text": "訊號中斷：光感測被遮住或沒對準求救燈", "kind": "signal_lost"})
+                self.send("console", "note", {"text": "訊號中斷：光感測被遮住或沒對準求救燈", "kind": "signal_lost"})
         if self.state == "rescue" and self.rescue_time > RESCUE_ARRIVE + RECEIVED_TIMEOUT:
             self._finish("completed_no_reply")
+        self._show_beacon()
 
     # ---------- 停止與恢復 ----------
     def pause(self, reason):
@@ -286,6 +322,8 @@ class Game:
     # ---------- 主控台 ----------
     def _console_new_mission(self, payload):
         self.need("idle", "done")
+        if self.motor_deadline:
+            raise Rejected("馬達方向還在校正")
         fog = number(payload.get("fog_threshold", self.fog_threshold), 30, 100)
         if self.state == "done":
             self.phone_ready = None
@@ -333,6 +371,30 @@ class Game:
             raise Rejected("方向不正確")
         self.command("turn", dir=direction)
 
+    def _console_direction(self, payload):
+        """燈放在右邊，掃描找燈；在左邊找到就代表馬達裝反，由主控板自己對調並記住。"""
+        self.need("idle")
+        if not self.online["device"]:
+            raise Rejected("主控板還沒連線")
+        if self.motor_deadline:
+            raise Rejected("正在校正")
+        self.motor = {"status": "run", "text": "校正中，手離開轉台"}
+        self.motor_deadline = self.clock() + CHECK_TIMEOUT
+        self.command("direction")
+        self.broadcast()
+
+    def _console_direction_stop(self, payload):
+        self._direction_done("fail", "已停止", stop=True)
+
+    def _direction_done(self, status, text, stop=False):
+        if not self.motor_deadline:
+            return
+        self.motor, self.motor_deadline = {"status": status, "text": text}, None
+        self.event("server", "direction", status=status, text=text)
+        if stop:
+            self.command("stop")
+        self.broadcast()
+
     def _console_open_book(self, payload):
         if self.state in ("receiving", "decoding"):
             return
@@ -355,7 +417,6 @@ class Game:
         self.send("console", "graded", {"ok": ok})
         if ok:
             self.command("light", on=False)
-            self.command("oled", lines=["MESSAGE READ", "CALLING HELP..."])
             self.go("dispatch")
         else:
             self.wrong += 1
@@ -373,7 +434,6 @@ class Game:
             self.send("console", "refused", {"reason": "fog"})
             return
         self.unit = unit
-        self.command("oled", lines=["HELP IS COMING", "HELICOPTER" if unit == "heli" else "GROUND TEAM"])
         self.command("buzz", pattern="reply")
         self.rescue_since = self.clock()
         self.go("rescue")
@@ -472,6 +532,8 @@ class Game:
         if not ok:
             self.event("device", "command_error", command=name, text=str(payload.get("text", ""))[:80])
             self.pause("device_error")
+            if name == "direction":
+                self._direction_done("fail", "主控板不能校正方向")
 
     def _device_env(self, payload):
         temperature = number(payload.get("temperature"), -40, 80)
@@ -500,6 +562,12 @@ class Game:
             self.checks["buzzer"] = {"status": "ask", "detail": ""}
             self.command("buzz", pattern="test")
         self.broadcast()
+
+    def _device_direction(self, payload):
+        if payload.get("ok") is not True:
+            self._direction_done("fail", str(payload.get("detail", ""))[:60] or "找不到燈")
+        else:
+            self._direction_done("ok", "原本相反，已改正" if payload.get("changed") is True else "方向正確")
 
     def _device_light(self, payload):
         """光敏亮滅變化；ms 是剛結束的那個狀態維持多久（由裝置量測，不受網路延遲影響）。"""
@@ -530,7 +598,6 @@ class Game:
         self.event("device", "locked", deg=self.bearing)
         self.command("light", on=False)
         self.command("buzz", pattern="found")
-        self.command("oled", lines=["YOU ARE FOUND!", "KEEP SIGNALING"])
         self.broadcast()
 
     # ---------- 光訊號 ----------
@@ -541,14 +608,14 @@ class Game:
         self.bearing = None
         self.lock_deadline = None
         self.key_on = False
-        self.command("oled", lines=["USE YOUR TORCH", "NOT FOUND YET"])
         self.command("light", on=False)
         self.go("search")
 
     def _begin_capture(self, lead_ms):
         """重新開始收一個單字；簡易模式同時讓求救燈從頭閃。"""
-        self.receiver = Receiver(900 if self.victim_hard else 450)
-        self.captured = ""
+        self.receiver = Receiver(HAND_GAP_MS if self.victim_hard else 450)
+        self.captured = self.last_letter = ""
+        self.fresh = True
         self.capture_open = False     # 要先看到一次完整的「滅→亮」才開始算
         self.signal_warned = False
         self.light_since = self.clock()
@@ -562,11 +629,11 @@ class Game:
     def _letter_done(self, letter):
         if letter is None:
             return
+        right = letter == self.word[len(self.captured)]
+        self.last_letter = f"LAST {letter} " + ("OK" if right else "WRONG")
         self.captured += letter
         if not self.hard:
             self.send("console", "rx", {"letter": letter})
-        self.command("oled", lines=["SENT: " + self.captured, "KEEP SIGNALING"])
-        self.send("phone", "sent", {"text": self.captured})
         if len(self.captured) < len(self.word):
             return
         ok = self.captured == self.word

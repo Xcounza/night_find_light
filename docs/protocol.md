@@ -19,7 +19,7 @@
 
 ## 主控台 → 後端
 
-`new_mission{hard,fog_threshold}`、`start_check`、`heard{ok}`、`turn{dir:-1|0|1}`、`open_book`、`answer{text}`、`dispatch{unit:heli|team}`、`stop`、`resume`、`end`
+`new_mission{hard,fog_threshold}`、`start_check`、`heard{ok}`、`turn{dir:-1|0|1}`、`open_book`、`answer{text}`、`dispatch{unit:heli|team}`、`stop`、`resume`、`end`、`direction`、`direction_stop`（只在首頁設定，校正馬達左右）
 
 後端 → 主控台：`state`、`angle`、`light`、`capture`、`rx{symbol|letter}`（只有簡易模式）、`graded`、`refused`、`whistle`、`note`、`error`。單字在任務完成前不會送給主控台；簡易模式會送出由光訊號收到的字母。
 
@@ -38,7 +38,7 @@
 
 `ready{hard,word}`、`key{on}`、`whistle{on}`、`again`、`received`、`stop`、`history`
 
-後端 → 手機：`paired{session}`、`state`、`light`、`sent{text}`、`note`、`history`、`error`
+後端 → 手機：`paired{session}`、`state`、`light`、`note`、`history`、`error`
 
 ## 後端 → 主控板（指令，都要回 `ack`）
 
@@ -48,10 +48,12 @@
 | `selfcheck` | 檢查 OLED、DHT11、掃描找光；完成後**轉回 0 度**並回 `check` |
 | `turn{dir}` | 持續左轉／右轉，0 停止 |
 | `aim{deg}` | 轉到指定角度 |
+| `direction` | 校正馬達左右：求救燈先放右邊，掃描後若在左邊找到就對調並存在板子裡，回 `direction` |
 | `lock` | 在左右 12 度內細掃找最亮處，關燈一次確認是求救燈後回 `locked{deg}`；不是就不回，後端 8 秒後重新搜尋 |
 | `light{on}` | 求救燈固定亮／滅，並取消閃爍 |
 | `signal{pattern}` | 毫秒清單，從滅開始滅亮交替；重複時跳過第一段 |
-| `buzz{pattern:test\|found\|reply}`、`oled{lines}` | 聲音、文字 |
+| `buzz{pattern:test\|found\|reply}` | 聲音 |
+| `oled{lines,keys,fresh}` | 求救機（OLED）的兩行字，每行最多 16 個英數字。`keys` 為真時，中間由主控板即時畫出光敏收到的點劃；`fresh` 表示重新開始打，先清掉點劃 |
 
 `hb` 每 0.5 秒一次，不用回 `ack`；主控板 2 秒沒收到任何訊息就自行停止。
 
@@ -64,7 +66,12 @@
 - `env{temperature,humidity}`：每 5 秒
 - `check{oled,dht,light}`：各為 `{ok,detail}`；環境過亮時 `light` 回報失敗
 - `locked{deg}`
+- `direction{ok,changed,deg,detail}`：`changed` 表示原本左右相反、已改正
 
 ## 摩斯時間
 
-點亮 200 毫秒、劃亮 600 毫秒、符號間暗 200 毫秒、字母間暗 600 毫秒。接收時亮 400 毫秒以上算劃；字母分界：自動閃 450 毫秒、手動 900 毫秒。
+點亮 200 毫秒、劃亮 600 毫秒、符號間暗 200 毫秒、字母間暗 600 毫秒。接收時亮 400 毫秒以上算劃；字母分界：自動閃 450 毫秒、手動 900 毫秒。韌體畫點劃時用同一組數字（`config.h` 的 `DASH_MIN_MS`、`LETTER_GAP_MS`），由測試比對。
+
+## 只給求救機的資訊
+
+任務中要打的單字、已送出的字母與救援進度只送到 OLED，手機的 `state` 不含這些內容；結算時才在兩端顯示單字。

@@ -111,6 +111,7 @@
       S = p;
       announce();
       sync();
+      drawMotor();
     }
     else if (type === 'angle') targetYaw = p.deg;
     else if (type === 'light') {
@@ -295,6 +296,22 @@
       .forEach((d, i) => { N.ui.svg('path', { d, pathLength: 1 }, s).style.animationDelay = i * .12 + 's'; });
     return s;
   }
+  // 馬達方向：燈放右邊，由主控板掃描判斷左右有沒有相反
+  let motorLine;
+  function drawMotor() {
+    if (page !== 'settings' || !motorLine || !S) return;
+    const m = S.motor || {}, running = m.status === 'run', key = JSON.stringify([m, S.online.device]);
+    if (motorLine.dataset.key === key) return;
+    motorLine.dataset.key = key;
+    motorLine.textContent = '';
+    motorLine.append(element('span', '', '馬達方向'));
+    button(running ? '停止' : '自動校正', () => link.send(running ? 'direction_stop' : 'direction'), motorLine);
+    motorLine.append(element('small', '', !S.online.device ? '主控板沒有連線' : m.text || '先把求救燈放在右邊'));
+  }
+  function closeSettings() {
+    if (S && S.motor && S.motor.status === 'run') link.send('direction_stop');
+    turnTo('', null);
+  }
   function drawDuty(host, mode) {
     const info = mode === 'settings' ? {} : marksOf(mode);
     const key = JSON.stringify([mode, info, S && S.ready, mode === 'pairing' && pairInfo && pairInfo.code, mode === 'paused' && S.reason]);
@@ -351,7 +368,10 @@
           save();
         };
       });
-      button('完成', () => turnTo('', null), marks);
+      motorLine = element('div', 'motor');
+      right.append(motorLine);
+      drawMotor();
+      button('完成', closeSettings, marks);
     }
     host.append(page2);
   }
@@ -464,7 +484,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     N.audio.unlock();
     if (code === 'Escape' && S && !NO_STOP.includes(S.state)) { halt(); return; }
-    if (code === 'Escape' && page) { turnTo('', null); return; }
+    if (code === 'Escape' && page) { page === 'settings' ? closeSettings() : turnTo('', null); return; }
     if (wiping || (S && S.state === 'paused')) return;
     if (state === 'phone' && code === 'KeyE') pickUp();
     else if (state === 'call' && choosing && hang < 0) {

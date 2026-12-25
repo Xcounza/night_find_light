@@ -1,4 +1,4 @@
-// SSD1306 128x64 OLED：只顯示兩行大寫英數字，所以自己寫，不用外部函式庫
+// SSD1306 128x64 OLED：受困者的求救機。只有兩行大寫英數字與即時點劃，所以自己寫，不用外部函式庫
 #pragma once
 #include <Wire.h>
 #include "config.h"
@@ -27,7 +27,12 @@ const int OLED_CHARS = 16;     // 每行 16 個字，每字 8x16 像素
 uint8_t screen[8][128];
 uint8_t oledAddress = 0;
 bool oledReady = false;
-int oledPage = 8;              // 每圈只送一頁，避免卡住光感測
+uint8_t oledDirty = 0;         // 哪幾頁要重送；每圈只送一頁，避免卡住光感測
+
+const int MAX_CODE = 6;        // 最長的字母是 4 個點劃，多的代表打錯
+bool keysOn = false;           // 困難模式收訊中：畫出光敏收到的點劃
+bool keysOpen = false;         // 要先看到一次「滅→亮」才開始算，和後端相同
+char keysCode[MAX_CODE + 1] = "";
 
 bool oledSend(uint8_t control, const uint8_t* data, int length) {
   Wire.beginTransmission(oledAddress);
@@ -69,14 +74,72 @@ bool oledShow(const char* first, const char* second) {
   memset(screen, 0, sizeof screen);
   oledLine(1, first);
   oledLine(5, second);
-  oledPage = 0;
+  oledDirty = 0xFF;
+  keysOn = false;
   return true;
 }
 
+// ---------- 即時點劃 ----------
+// 第一行是單字，最後一行是上一個字母的結果；中間由 keysDraw 畫。fresh 表示重新開始打
+bool keysShow(const char* word, const char* last, bool fresh) {
+  if (!oledCheck()) return false;
+  memset(screen, 0, sizeof screen);
+  oledLine(0, word);
+  oledLine(6, last);
+  oledDirty = 0xFF;
+  keysOn = true;
+  if (fresh) { keysOpen = false; keysCode[0] = 0; }
+  return true;
+}
+
+// 光敏亮滅改變時呼叫；ended 是剛結束的狀態維持多久
+void keysEdge(bool on, unsigned long ended) {
+  int count = strlen(keysCode);
+  if (on) {
+    if (ended >= LETTER_GAP_MS) keysCode[0] = 0;      // 新的字母
+    keysOpen = true;
+  } else if (keysOpen && ended <= 5000 && count < MAX_CODE) {
+    keysCode[count] = ended >= DASH_MIN_MS ? '-' : '.';
+    keysCode[count + 1] = 0;
+  }
+}
+
+void keysBox(int page, int x, int width, uint8_t bits) {
+  for (int i = x; i < x + width && i < 128; i++) screen[page][i] |= bits;
+}
+
+// held 是目前亮或滅了多久
+void keysDraw(bool on, unsigned long held) {
+  memset(screen[2], 0, 4 * 128);
+  int x = 2;
+  for (int i = 0; keysCode[i]; i++) {
+    int width = keysCode[i] == '-' ? 22 : 8;
+    keysBox(2, x, width, 0xF0);
+    keysBox(3, x, width, 0x0F);
+    x += width + 8;
+  }
+  int middle = 64;                                    // 直線：超過就是劃
+  if (on && keysOpen) {
+    int bar = min((int)held, 2 * DASH_MIN_MS) * middle / DASH_MIN_MS;
+    keysBox(4, 0, bar, 0xF8);
+    keysBox(5, 0, bar, 0x07);
+    keysBox(4, middle, 2, 0xFF);
+    keysBox(5, middle, 2, 0x1F);
+  } else if (keysCode[0] && held < LETTER_GAP_MS) {   // 倒數：走完就換下一個字母
+    int bar = 128 - (int)held * 128 / LETTER_GAP_MS;
+    keysBox(4, 0, bar, 0x80);
+    keysBox(5, 0, bar, 0x01);
+  }
+  oledDirty |= 0x3C;
+}
+
 void oledUpdate() {
-  if (!oledReady || oledPage >= 8) return;
-  const uint8_t start[] = {(uint8_t)(0xB0 + oledPage), 0x00, 0x10};
+  if (!oledReady || !oledDirty) return;
+  static int page = 0;
+  while (!(oledDirty >> page & 1)) page = (page + 1) % 8;      // 輪流送，才不會只更新前幾頁
+  const uint8_t start[] = {(uint8_t)(0xB0 + page), 0x00, 0x10};
   oledSend(0x00, start, sizeof start);
-  for (int x = 0; x < 128; x += 32) oledSend(0x40, screen[oledPage] + x, 32);
-  oledPage++;
+  for (int x = 0; x < 128; x += 32) oledSend(0x40, screen[page] + x, 32);
+  oledDirty &= ~(1 << page);
+  page = (page + 1) % 8;
 }

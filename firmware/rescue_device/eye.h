@@ -1,6 +1,7 @@
 // 光感測：判斷「看到求救燈」與每次亮滅多久
 #pragma once
 #include <Preferences.h>
+#include <utility>
 #include "config.h"
 #include "parts.h"
 
@@ -48,9 +49,18 @@ void eyeCalibrate(int off, int on, float at) {
   store.putBytes("levels", saved, sizeof saved);
   store.putFloat("angle", at);
 }
+// 左右對調：舵機實際位置不變，只把角度的正負號與各方向的環境光反過來
+void flipDirection() {
+  servoReversed = !servoReversed;
+  angle = -angle;
+  angleGoal = -angleGoal;
+  for (int i = 0; i < BINS / 2; i++) std::swap(ambient[i], ambient[BINS - 1 - i]);
+  store.putBool("reversed", servoReversed);
+}
 // 主控板中途重開時沿用上次校正
 void eyeStart() {
   store.begin("eye");
+  servoReversed = store.getBool("reversed", SERVO_REVERSED);
   int saved[2];
   if (store.getBytes("levels", saved, sizeof saved) == sizeof saved && abs(saved[1] - saved[0]) >= MIN_DIFF) {
     offLevel = saved[0]; onLevel = saved[1];

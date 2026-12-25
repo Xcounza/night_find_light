@@ -1,7 +1,7 @@
 // 受困者畫面：第一人稱、直式。流程由後端決定
 (function (N) {
   const { T, V, flat, add, box, cyl, rod, canvas, texture, sprite } = N;
-  const { el: element, icon, morse, title, chapter } = N.ui;
+  const { el: element, icon, morse, title } = N.ui;
   const $ = id => document.getElementById(id);
   const center = $('center'), status = $('status'), stop = $('stop'), controls = $('controls'), use = $('use'),
     useText = $('use-text'), propBar = $('props'), fade = $('fade'), veil = $('veil'), toast = $('toast'), overlay = $('overlay');
@@ -59,43 +59,17 @@
   add(whistle, new T.TorusGeometry(.035, .008, 8, 24), metal, 0, 0, -.13);
   rod(whistle, V(0, -.02, -.16), V(-.14, -.4, -.1), .008, lit(0xb04a30));
 
-  // 紙條：上面是手寫的單字，下面印著電碼
+  // 紙條：印著電碼的對照表。要打什麼字只寫在桌上的求救機（OLED）
   const paperCanvas = canvas(1024, 1280), pg = paperCanvas.getContext('2d'), paperTex = texture(paperCanvas);
   const paper = new T.Mesh(new T.PlaneGeometry(.62, .775), new T.MeshBasicMaterial({ map: paperTex, side: T.DoubleSide, fog: false, transparent: true, color: 0xe2dccd }));
-  const { MORSE } = N.ui;
   function drawPaper() {
-    const word = S && S.word, hard = S && S.hard, sent = (S && S.sent || '').length;
-    N.paper.stock(pg, 1024, 1280, { base: '#dccda6', seed: 19, wear: 4, folds: [[false, hard ? .235 : .5]] });
-    const hand = px => { pg.font = px + 'px "Mountain Hand", "DFKai-SB", serif'; };
+    N.paper.stock(pg, 1024, 1280, { base: '#dccda6', seed: 19, wear: 4, folds: [[false, .5]] });
     pg.textAlign = 'center';
-    pg.fillStyle = '#33291b';
-    if (!word) { hand(58); pg.fillText('等對方發現你', 512, hard ? 180 : 640); }
-    else {
-      const gap = Math.min(hard ? 150 : 190, 860 / word.length), y = hard ? 196 : 600;
-      [...word].forEach((ch, i) => {
-        const x = 512 + (i - (word.length - 1) / 2) * gap;
-        pg.save();
-        pg.translate(x, y);
-        pg.rotate((i % 3 - 1) * .035);
-        hand(hard ? 150 : 200);
-        pg.fillStyle = hard && i < sent ? 'rgba(52,58,72,.38)' : '#343a48';   // 打完的字淡掉
-        pg.fillText(ch, 0, 0);
-        pg.restore();
-        if (hard && i === sent) {      // 現在要打的字：紅筆底線
-          pg.strokeStyle = '#a53220'; pg.lineWidth = 9; pg.lineCap = 'round';
-          pg.beginPath(); pg.moveTo(x - 50, y + 32); pg.quadraticCurveTo(x, y + 24, x + 54, y + 30); pg.stroke();
-        }
-        if (!hard) {
-          const code = MORSE[ch] || '', size = Math.min(24, gap / 13), wide = [...code].reduce((w, s) => w + size * (s === '.' ? 1.75 : 3.45), -size * .75);
-          N.paper.marks(pg, code, x - wide / 2, y + 100, size);
-        }
-      });
-    }
-    if (hard) {
-      pg.fillStyle = 'rgba(51,41,27,.8)';
-      pg.fillRect(70, 306, 884, 4); pg.fillRect(70, 314, 884, 1.5);
-      N.paper.table(pg, 84, 326, 856, 900, { mark: word ? word[sent] : null });
-    }
+    pg.fillStyle = 'rgba(51,41,27,.88)';
+    pg.font = '600 46px ' + N.paper.SERIF;
+    pg.fillText('摩 斯 電 碼', 512, 112);
+    pg.fillRect(70, 142, 884, 4); pg.fillRect(70, 150, 884, 1.5);
+    N.paper.table(pg, 84, 164, 856, 1052);
     paperTex.needsUpdate = true;
   }
   const PROPS = [
@@ -184,8 +158,7 @@
       N.rescueClock.set(p.rescue);
       S = p; sync();
     }
-    else if (type === 'light') { seenLight = p.on; if (S) { showStatus(); showControls(); } }
-    else if (type === 'sent') { S.sent = p.text; drawPaper(); showStatus(); }
+    else if (type === 'light') { seenLight = p.on; if (S) showControls(); }
     else if (type === 'history') showHistory(p.rows);
     else if (type === 'note' || type === 'error') { notify(p.text); if (p.type === 'key') release(); if (p.type === 'received') received = false; }
   }
@@ -216,24 +189,16 @@
     if (want === 'done' && view === 'rescue' && finaleAt) { center.textContent = ''; stop.hidden = true; status.textContent = ''; return; }   // 等收尾播完
     stop.hidden = !['check', 'search', 'found', 'receiving', 'decoding', 'dispatch', 'rescue'].includes(S.state);
     controls.hidden = want !== 'play' || S.state === 'dispatch';
-    if (S.found && !wasFound && want === 'play') { buzz([120, 80, 120]); chapter('你被發現了'); if (S.hard) choose(2); }
+    if (S.found && !wasFound && want === 'play') { buzz([120, 80, 120]); notify('看桌上的求救機'); if (S.hard) choose(2); }
     wasFound = S.found;
     if (want !== view) {
       view = want; t = 0; center.textContent = ''; center.className = '';
       ({ home, wait: waitScreen, play, rescue, done })[want]();
     }
-    drawPaper();
-    showStatus();
+    status.textContent = '';
     showControls();
   }
   const spotted = () => S.state === 'search' && pressing && prop === 0 && seenLight;
-  function showStatus() {
-    status.textContent = {
-      search: spotted() ? '照到你了，別放開' : '', found: '', receiving: S.sent ? '已送出 ' + S.sent : '',
-      decoding: '對方正在解讀', dispatch: '對方正在呼叫支援', rescue: ''
-    }[S.state] || '';
-  }
-
   // ---------- 各畫面 ----------
   function home() {
     center.textContent = '';
@@ -325,14 +290,14 @@
     use.classList.add('down');
     link.send(prop === 0 ? 'key' : 'whistle', { on: true });
     buzz(15);
-    showStatus(); showControls();
+    showControls();
   }
   function release() {
     if (!pressing) return;
     pressing = false;
     use.classList.remove('down');
     link.send(prop === 0 ? 'key' : 'whistle', { on: false });
-    if (S) { showStatus(); showControls(); }
+    if (S) showControls();
   }
   use.onpointerdown = e => { e.preventDefault(); press(); };
   ['pointerup', 'pointercancel', 'blur'].forEach(name => addEventListener(name, release));
@@ -390,7 +355,7 @@
     if (view === 'rescue') {
       const clock = N.rescueClock, e = clock.time() - clock.call, length = clock.arrive - clock.call, air = S.unit === 'heli';
       const f = finaleAt ? (now - finaleAt) / 1000 : -1, r = rescuers.update(S.unit, e, length, f, running ? dt : 0, now);
-      if (e > 0 && !departed) { departed = true; chapter(air ? '聽，直升機' : '有燈靠近'); showStatus(); }
+      if (e > 0 && !departed) { departed = true; buzz(200); }
       if (e > 0) {
         goal = r.focus.clone();
         // 直升機到頭頂後，視線跟著吊下來的隊員
@@ -448,8 +413,7 @@
     connected = true;
     link = { send: () => true, close() {} };
     S = {
-      state: { home: 'pairing', play: 'search', hard: 'receiving', history: 'pairing' }[demo] || demo, online: { console: true, device: false }, reason: 'lost_device', hard: demo === 'hard', word: demo === 'home' ? '' : 'SOS', sent: 'S',
-      found: demo === 'hard', spot_seconds: 3, unit: 'heli', report: { word: 'SOS', seconds: 96, wrong: 1, unit: 'heli', bearing: 26, simulated: true, phases: { search: 22, receiving: 18, decoding: 15, dispatch: 20, rescue: 16 } }
+      state: { home: 'pairing', play: 'search', hard: 'receiving', history: 'pairing' }[demo] || demo, online: { console: true, device: false }, reason: 'lost_device', hard: demo === 'hard', found: demo === 'hard', spot_seconds: 3, unit: 'heli', report: { word: 'SOS', seconds: 96, wrong: 1, unit: 'heli', bearing: 26, simulated: true, phases: { search: 22, receiving: 18, decoding: 15, dispatch: 20, rescue: 16 } }
     };
     if (demo === 'rescue') N.rescueClock.set({ ms: 14500, call_ms: 4000, arrive_ms: 14000, running: true });
     sync();

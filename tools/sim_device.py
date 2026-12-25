@@ -19,7 +19,8 @@ HEARTBEAT_LIMIT = 2.0
 class SimDevice:
     """不含網路的裝置行為：receive 收指令，step 推進時間，兩者都回傳要送出的訊息。"""
 
-    def __init__(self, bearing=30.0, humidity=60.0, fail=None):
+    def __init__(self, bearing=30.0, humidity=60.0, fail=None, reversed=False):
+        self.reversed, self.direction_at = reversed, None      # 馬達裝反：找到的燈會在另一邊
         self.bearing, self.humidity, self.fail = bearing, humidity, fail
         self.angle, self.turning, self.goal = 0.0, 0, None
         self.led, self.pattern, self.index, self.left = False, None, 0, 0.0
@@ -27,13 +28,14 @@ class SimDevice:
         self.check_at = self.lock_at = None
         self.now, self.last_beat, self.next_env, self.next_angle = 0.0, 0.0, 0.0, 0.0
         self.blocked = False
-        self.oled, self.buzzes, self.stops = [], [], 0
+        self.oled, self.screens, self.buzzes, self.stops = [], [], [], 0
 
     def message(self, kind, payload, message_id=None):
         return {"type": kind, "id": message_id or uuid.uuid4().hex, "ts": time.time(), "payload": payload}
 
     def halt(self):
         self.led, self.pattern, self.turning, self.goal, self.check_at, self.lock_at = False, None, 0, None, None, None
+        self.direction_at = None
         self.stops += 1
 
     def receive(self, message):
@@ -55,8 +57,11 @@ class SimDevice:
             self.turning, self.lock_at = 0, self.now + .8
         elif kind == "selfcheck":
             self.check_at = self.now + 2.0
+        elif kind == "direction":
+            self.direction_at = self.now + 2.0
         elif kind == "oled":
             self.oled = payload["lines"]
+            self.screens.append(payload)
         elif kind == "buzz":
             self.buzzes.append(payload["pattern"])
         else:
@@ -98,6 +103,12 @@ class SimDevice:
             out.append(self.message("check", {
                 name: {"ok": self.fail != name, "detail": "模擬故障" if self.fail == name else ""}
                 for name in ("oled", "dht", "light")}))
+        if self.direction_at and self.now >= self.direction_at:
+            self.direction_at, self.angle = None, 0.0
+            lamp_failed = self.fail == "light"
+            changed, self.reversed = self.reversed and not lamp_failed, self.reversed and lamp_failed
+            out.append(self.message("direction", {
+                "ok": not lamp_failed, "changed": changed, "deg": abs(self.bearing), "detail": "模擬故障" if lamp_failed else ""}))
         if self.now >= self.next_angle:
             self.next_angle = self.now + .05
             out.append(self.message("angle", {"deg": round(self.angle, 1)}))

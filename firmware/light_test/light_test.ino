@@ -7,7 +7,7 @@
 //   a  偏開測試 5 次（沿用上次校正，目標：全部收不到）
 //   m  即時顯示光敏讀值 10 秒
 
-const int PIN_LDR = 1;                 // KY-018 的 S
+const int PIN_LDR = 4;                 // KY-018 的 S
 const int PIN_RGB[3] = {5, 6, 7};      // R, G, B
 const bool COMMON_ANODE = false;       // 若燈的亮滅相反，改成 true
 

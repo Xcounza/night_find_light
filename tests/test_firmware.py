@@ -4,7 +4,7 @@ from pathlib import Path
 
 import server.game as game
 from server.game import CHECKS
-from server.morse import encode
+from server.morse import DASH_MIN_MS, encode
 from tools.make_secrets import fill
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +25,7 @@ def test_firmware_handles_every_backend_command():
 
 def test_backend_accepts_every_firmware_message():
     sent = set(re.findall(r'sendMessage\("(\w+)"', SOURCE))
-    assert {"ack", "check", "light", "locked", "angle", "env"} == sent
+    assert {"ack", "check", "light", "locked", "angle", "env", "direction"} == sent
     assert all(hasattr(game.Game, f"_device_{kind}") for kind in sent)
 
 
@@ -40,6 +40,11 @@ def test_patterns_pass_firmware_limits():
         assert 3 <= len(pattern) <= constant("MAX_PATTERN") and len(pattern) % 2 == 1
         assert all(0 <= ms <= 10000 for ms in pattern)
         assert all(pattern[i] + pattern[i + 1] >= constant("MIN_FLASH_MS") for i in range(1, len(pattern), 2))
+
+
+def test_live_keys_use_backend_timing():
+    assert constant("DASH_MIN_MS") == DASH_MIN_MS
+    assert constant("LETTER_GAP_MS") == game.HAND_GAP_MS
 
 
 def test_wiring_document_matches_pins():

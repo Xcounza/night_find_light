@@ -35,14 +35,19 @@ void lampUpdate(unsigned long now) {
 // ---------- 舵機 ----------
 // SG90 不會回報位置，angle 是「命令到的角度」
 float angle = 0, angleGoal = 0, servoSpeed = TURN_SPEED;
-bool servoPowered = false;
+bool servoPowered = false, servoReversed = SERVO_REVERSED;
 unsigned long servoMovedAt = 0;
 
+// 不送訊號：寬度設 0，硬體會先送完目前這個脈衝。
+// 不可直接 ledcDetach：切到一半的脈衝變短，舵機會當成別的角度而突然跑開
 void servoOff() {
-  if (servoPowered) ledcDetach(PIN_SERVO);
+  if (servoPowered) ledcWrite(PIN_SERVO, 0);
   servoPowered = false;
+}
+void servoStart() {
   pinMode(PIN_SERVO, OUTPUT);
   digitalWrite(PIN_SERVO, LOW);
+  if (SERVO_INSTALLED && ledcAttach(PIN_SERVO, 50, 14)) ledcWrite(PIN_SERVO, 0);
 }
 void servoGo(float goal, float speed) {
   angleGoal = constrain(goal, -ANGLE_LIMIT, ANGLE_LIMIT);
@@ -60,8 +65,8 @@ void servoUpdate(unsigned long now, float seconds) {
     angle = fabsf(gap) <= step ? angleGoal : angle + (gap > 0 ? step : -step);
     servoMovedAt = now;
     if (!SERVO_INSTALLED) return;
-    if (!servoPowered) servoPowered = ledcAttach(PIN_SERVO, 50, 14);
-    float us = SERVO_CENTER_US + (SERVO_REVERSED ? -angle : angle) * SERVO_US_PER_DEG;
+    servoPowered = true;
+    float us = SERVO_CENTER_US + (servoReversed ? -angle : angle) * SERVO_US_PER_DEG;
     ledcWrite(PIN_SERVO, (uint32_t)(us * 16384 / 20000));
   } else if (servoPowered && now - servoMovedAt > 500) {
     servoOff();   // 到位後斷訊號，避免抖動影響光感測
@@ -143,7 +148,7 @@ void partsStart() {
   lampSet(false);
   pinMode(PIN_BUZZER, OUTPUT);
   buzzerStop();
-  servoOff();
+  servoStart();
   pinMode(PIN_DHT, INPUT_PULLUP);
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
 }

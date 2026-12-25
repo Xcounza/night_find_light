@@ -44,8 +44,10 @@ button:disabled { cursor: default; }
 .aside { margin-top: .8em !important; font-size: .92em; color: #6d5533; }
 .answers { display: flex; align-items: baseline; gap: .9em; margin-top: .7em !important; }
 .answers span { margin-right: auto; }
-.answers button { font: inherit; padding: 0 .2em; color: var(--red); border-bottom: 2px solid var(--red); }
-.answers button:hover, .answers button:focus-visible { background: rgba(160,42,26,.12); outline: 0; }
+.answers button, .motor button { font: inherit; padding: 0 .2em; color: var(--red); border-bottom: 2px solid var(--red); }
+.answers button:hover, .answers button:focus-visible, .motor button:hover, .motor button:focus-visible { background: rgba(160,42,26,.12); outline: 0; }
+.motor { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; }
+.motor small { width: 100%; margin-top: .3em; color: #6d5533; }
 /* 設定：在紙上的尺推動記號 */
 .ruler { display: flex; flex-wrap: wrap; justify-content: space-between; margin-bottom: 1em; }
 .ruler b { font-weight: 400; }

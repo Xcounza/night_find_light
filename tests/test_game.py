@@ -34,7 +34,7 @@ def test_hard_victim_keys_by_hand(rig):
     r.say("phone", "key", on=False)
     r.run(1)
     word = r.game.word
-    assert r.got("phone", "state")[-1]["word"] == word
+    assert r.device.oled == [f"{word:<6} SEND {word[0]}", "READY"]
     from server.morse import MORSE
     for letter in word:
         for symbol in MORSE[letter]:
@@ -46,11 +46,97 @@ def test_hard_victim_keys_by_hand(rig):
     assert r.game.captured == word and r.game.state == "decoding"
 
 
-def test_hard_victim_gets_word_only_after_found(rig):
+def key(r, code):
+    for symbol in code:
+        r.say("phone", "key", on=True)
+        r.run(.25 if symbol == "." else .7)
+        r.say("phone", "key", on=False)
+        r.run(.3)
+    r.run(1)
+
+
+def test_beacon_shows_word_only_after_found(rig):
     r = rig()
     r.to_search(victim_hard=True)
     r.run(1)
-    assert all(state["word"] is None for state in r.got("phone", "state"))
+    assert r.device.oled == ["HOLD YOUR TORCH", "NOT FOUND YET"]
+    assert not any(r.game.word in line for screen in r.device.screens for line in screen["lines"])
+
+
+@pytest.mark.parametrize("hard", [True, False])
+def test_phone_never_gets_the_word_during_mission(rig, hard):
+    r = rig()
+    r.to_receiving(victim_hard=hard)
+    r.run(1)
+    assert r.got("phone", "state") and not r.got("phone", "sent")
+    assert not any({"word", "sent"} & set(state) for state in r.got("phone", "state"))
+
+
+def test_beacon_marks_right_and_wrong_letters(rig):
+    from server.morse import MORSE
+    r = rig()
+    r.to_receiving(victim_hard=True)
+    r.run(1)
+    word = r.game.word
+    assert r.device.screens[-1]["keys"] and r.device.screens[-1]["fresh"]
+    key(r, MORSE[word[0]])
+    assert r.device.oled == [f"{word:<6} SEND {word[1]}", f"LAST {word[0]} OK"]
+    assert "fresh" not in r.device.screens[-1]
+    wrong = "E" if word[1] != "E" else "T"
+    key(r, MORSE[wrong])
+    assert r.device.oled[1] == f"LAST {wrong} WRONG"
+    key(r, "......")                                 # 認不得的燈號
+    if r.game.state == "receiving":
+        assert r.device.oled[1] == "LAST ? WRONG"
+    r.say("phone", "again")
+    r.run(.3)
+    assert r.device.oled == [f"{word:<6} SEND {word[0]}", "READY"] and r.device.screens[-1]["fresh"]
+    for _ in word:
+        key(r, ".")
+    assert r.game.state == "decoding" and r.device.oled == ["SENT: " + "E" * len(word), "WRONG! RESEND"]
+
+
+def test_beacon_follows_every_state(rig):
+    r = rig()
+    r.to_found(word="HELP")
+    r.run(.2)
+    r.say("console", "open_book")
+    assert ["THEY SEE YOU", "KEEP HOLDING"] in [s["lines"] for s in r.device.screens]
+    assert ["YOU ARE FOUND!", "GET READY"] in [s["lines"] for s in r.device.screens]
+    r.run(.2)
+    assert r.device.oled == ["AUTO SENDING", "SENT: "]
+    r.say("console", "stop")
+    r.run(.2)
+    assert r.device.oled == ["PAUSED", "PLEASE WAIT"]
+    r.say("console", "resume")
+    r.until("decoding")
+    r.run(.2)
+    assert r.device.oled == ["ALL SENT", "THEY ARE READING"]
+    r.say("console", "answer", text="HELP")
+    r.run(.2)
+    assert r.device.oled == ["MESSAGE READ", "CALLING HELP..."]
+    r.say("console", "dispatch", unit="team")
+    r.run(.2)
+    assert r.device.oled == ["HELP IS COMING", "GROUND TEAM"]
+    r.run(15)
+    assert r.device.oled == ["HELP ARRIVED", "PRESS RECEIVED"]
+    r.say("phone", "received")
+    r.run(.2)
+    assert r.device.oled == ["YOU ARE SAFE", ""]
+    assert all(len(line) <= 16 for s in r.device.screens for line in s["lines"])
+
+
+def test_beacon_is_sent_again_after_board_returns(rig):
+    r = rig()
+    r.to_receiving()
+    r.linked = False
+    r.game.set_online("device", False)
+    r.run(.2)
+    r.device.oled = []
+    r.linked = True
+    r.game.set_online("device", True)
+    r.run(.2)
+    assert r.device.oled == ["PAUSED", "PLEASE WAIT"]
 
 
 def test_wrong_answer_restarts_capture(rig):
@@ -390,3 +476,46 @@ def test_report_has_phases_and_excludes_pause(rig):
     assert {"search", "receiving", "rescue"} <= set(phases)
     assert phases["rescue"] == pytest.approx(RESCUE_ARRIVE, abs=.3)
     assert sum(phases.values()) == pytest.approx(console["seconds"] - 30, abs=1.5)
+
+
+def test_direction_calibration_reports_and_blocks_mission(rig):
+    r = rig(reversed=True)
+    r.say("console", "direction")
+    assert r.game.motor["status"] == "run"
+    r.say("console", "new_mission")
+    assert r.game.state == "idle"               # 校正中馬達在轉，不能開始任務
+    r.run(3)
+    assert r.game.motor == {"status": "ok", "text": "原本相反，已改正"}
+    r.say("console", "direction")
+    r.run(3)
+    assert r.game.motor["text"] == "方向正確"
+    r.say("console", "new_mission")
+    assert r.game.state == "pairing"
+    r.say("console", "direction")
+    assert r.game.motor["status"] == "ok"       # 任務中不能校正
+
+
+@pytest.mark.parametrize("stop", ["button", "timeout", "console", "device"])
+def test_direction_calibration_always_ends(rig, stop):
+    r = rig()
+    r.device.fail = "light"
+    r.say("console", "direction")
+    r.run(.5)
+    stops = r.device.stops
+    if stop == "button":
+        r.say("console", "direction_stop")
+    elif stop == "timeout":
+        r.device.direction_at = None
+        r.run(26)
+    else:
+        r.game.set_online(stop, False)
+    assert r.game.motor["status"] == "fail" and r.game.motor_deadline is None
+    r.run(.1)
+    assert r.device.stops > stops or stop == "device"
+
+
+def test_direction_calibration_without_lamp(rig):
+    r = rig(fail="light")
+    r.say("console", "direction")
+    r.run(3)
+    assert r.game.motor == {"status": "fail", "text": "模擬故障"}
