@@ -45,6 +45,6 @@ python -m venv .venv
 | `firmware/` | ESP32-S3 程式 |
 | `tools/` | 模擬主控板 |
 | `tests/` | 自動測試 |
-| `docs/` | 通訊格式、接線、決定、測試紀錄、素材來源 |
+| `docs/` | [材料清單](docs/bom.md)、[接線](docs/wiring.md)、[通訊格式](docs/protocol.md)、[決定](docs/decisions.md)、[測試紀錄](docs/test-log.md)、[測試分析](docs/analysis.md)、[素材來源](docs/assets.md) |
 
 `config.local.json`（主控板 token，第一次執行自動產生）與 `data/`（資料庫）不提交。
